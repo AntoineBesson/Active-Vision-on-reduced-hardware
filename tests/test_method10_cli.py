@@ -69,3 +69,24 @@ def test_load_timing_takes_the_median_and_refuses_quick_runs(tmp_path):
     q.write_text(json.dumps({"session": "q", "quick": True, "records": []}))
     with pytest.raises(SystemExit, match="smoke"):
         load_timing([str(q)])
+
+
+def test_phase2_reads_streamed_means_over_sessions(tmp_path):
+    from scripts.method10 import parse_stream, phase2_report
+
+    assert parse_stream("pidnet_s:0.5:2, pidnet_s:0.5:3") == [("pidnet_s", 0.5, 2), ("pidnet_s", 0.5, 3)]
+    with pytest.raises(SystemExit):
+        parse_stream("pidnet_s:0.5:1")
+    paths = []
+    for i, call in enumerate([11.2, 11.0, 11.6]):
+        recs = [{"kind": "stream_K2", "model": "pidnet_s", "scale": 0.5, "frames_per_call": 2,
+                 "cuda_event": {"median_ms": call, "p95_ms": call + 0.3}},
+                {"kind": "key", "model": "pidnet_s", "scale": 0.5, "cuda_event": {"median_ms": 6.3}},
+                {"kind": "fresh", "model": "pidnet_s", "scale": 0.5, "cuda_event": {"median_ms": 4.7}}]
+        p = tmp_path / f"phase2_s{i}.json"
+        p.write_text(json.dumps({"session": f"s{i}", "quick": False, "records": recs}))
+        paths.append(str(p))
+    (e,) = phase2_report(paths)["schedules"]
+    assert e["median_mean_ms"] == pytest.approx(5.6)
+    assert e["median_formula_ms"] == pytest.approx(5.5)
+    assert e["median_key_ms"] == pytest.approx(6.3)

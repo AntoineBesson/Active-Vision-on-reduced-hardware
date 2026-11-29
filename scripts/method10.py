@@ -62,7 +62,13 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     g.add_argument("--models", default=",".join(MODELS))
     g.add_argument("--scales", default=",".join(f"{s:g}" for s in GATE_SCALES))
     g.add_argument("--quick", action="store_true", help="few iterations (smoke test)")
+    g.add_argument("--stream", default="", help="Phase 2: streamed schedules model:scale:K, comma list "
+                   "(e.g. pidnet_s:0.5:2,pidnet_s:0.5:3): K consecutive frames per call, key then K-1 fresh")
+    g.add_argument("--prefix", default="gate0", help="output file name prefix (phase2 for Phase 2 sessions)")
     g.add_argument("--out", default=str(REPO_ROOT / "experiments" / "method10"))
+    ph = sub.add_parser("phase2", help="Phase 2: streamed prices over sessions (pure python)")
+    ph.add_argument("--timing", nargs="+", required=True, help="phase2 JSONs (globs allowed)")
+    ph.add_argument("--out", default=None)
     c = sub.add_parser("ceiling", help="gate 0 verdict from the timing JSONs")
     c.add_argument("--timing", nargs="+", required=True, help="gate0 JSONs (globs allowed)")
     c.add_argument("--curves", default=str(CURVES))
@@ -122,6 +128,47 @@ def gate0_cases(name: str, net, gate_scales: Sequence[float]) -> List[Dict[str, 
     return out
 
 
+def parse_stream(spec: str) -> List[Tuple[str, float, int]]:
+    out = []
+    for item in (s.strip() for s in spec.split(",") if s.strip()):
+        m, s, k = item.split(":")
+        if int(k) < 2:
+            raise SystemExit(f"--stream {item}: K must be >= 2")
+        out.append((m, float(s), int(k)))
+    return out
+
+
+def stream_case(name: str, net, scale: float, K: int) -> Dict[str, Any]:
+    """K consecutive (different) frames in one call, in their real order: the key frame (full model,
+    keeps the cache), then K-1 fresh frames reading that cache; each frame ends in its own argmax at
+    full resolution. The per-frame mean latency is the call's time / K."""
+    import torch
+
+    from foveation.ops import downsample
+    from models.utils import upsample_logits
+    from reuse.slowfast import slowfast_split
+    from scripts.latency_floor import frame_of, gflops
+
+    split = slowfast_split(net)
+
+    def labels(logits, small):
+        return upsample_logits(logits, FRAME, net.output_stride, net.align_corners,
+                               input_size=tuple(small.shape[-2:])).argmax(1)
+
+    def fn(frames):
+        small = downsample(frames[0:1], scale)
+        logits, cache = split.key(small)
+        outs = [labels(logits, small)]
+        for i in range(1, K):
+            small = downsample(frames[i:i + 1], scale)
+            outs.append(labels(split.fresh(small, cache), small))
+        return torch.cat(outs)
+
+    frames = frame_of((K, 3, *FRAME))
+    return {"name": f"stream/{name}/{scale:g}/K{K}", "kind": f"stream_K{K}", "model": name, "scale": scale,
+            "frames_per_call": K, "gflops": gflops(fn, frames), "fn": fn, "x": frames}
+
+
 def run_gate0(args: argparse.Namespace) -> int:
     import torch
 
@@ -141,6 +188,10 @@ def run_gate0(args: argparse.Namespace) -> int:
     with torch.no_grad():
         nets = {m: build(m) for m in models}
         cases = [c for m in models for c in gate0_cases(m, nets[m], scales)]
+        for m, sc, k in parse_stream(args.stream):
+            if m not in nets:
+                raise SystemExit(f"--stream {m}: not in --models")
+            cases.append(stream_case(m, nets[m], sc, k))
         print(f"[method10 gate0] {len(cases)} configurations, interleaved", flush=True)
         with GpuTelemetry() as tel:
             records = time_part(cases, "graph", s, tel)
@@ -148,14 +199,14 @@ def run_gate0(args: argparse.Namespace) -> int:
     out = {
         "experiment": "method10_gate0", "session": args.session, "started": started,
         "duration_s": time.time() - t0, "quick": args.quick,
-        "settings": {**s, "frame": list(FRAME), "models": models, "gate_scales": scales,
+        "settings": {**s, "frame": list(FRAME), "models": models, "gate_scales": scales, "stream": args.stream,
                      "envelope_scales": list(ENVELOPE_SCALES), "dtype": "float16", "batch": "1 frame",
                      "level": "graph", "weights": "random (latency does not depend on values)"},
         "environment": gpu_environment(), "session_telemetry": session_tel, "records": records,
     }
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
-    path = out_dir / f"gate0_{args.session}.json"
+    path = out_dir / f"{args.prefix}_{args.session}.json"
     path.write_text(json.dumps(out, indent=1))
     for r in records:
         print(f"{r['name']:24s} {r['cuda_event']['median_ms']:8.2f} ms median  p95 {r['cuda_event']['p95_ms']:8.2f}"
@@ -284,9 +335,59 @@ def run_ceiling(args: argparse.Namespace) -> int:
     return 0
 
 
+def phase2_report(paths: Sequence[str]) -> Dict[str, Any]:
+    """Per streamed schedule: per-frame mean latency (call / K) in each session and the median over
+    sessions, next to the formula (T_key + (K-1) T_fresh) / K of the same sessions."""
+    import statistics as st
+
+    per: Dict[Tuple[str, float, int], Dict[str, Any]] = {}
+    for p in paths:
+        d = json.loads(Path(p).read_text())
+        if d.get("quick"):
+            raise SystemExit(f"{p} is a --quick smoke run")
+        recs = d["records"]
+        med = {(r["kind"], r["model"], float(r["scale"])): r["cuda_event"]["median_ms"] for r in recs}
+        for r in recs:
+            if not r["kind"].startswith("stream_K"):
+                continue
+            K = int(r["frames_per_call"])
+            key = (r["model"], float(r["scale"]), K)
+            e = per.setdefault(key, {"model": key[0], "scale": key[1], "K": K, "sessions": {}})
+            tk, tf = med.get(("key",) + key[:2]), med.get(("fresh",) + key[:2])
+            e["sessions"][d.get("session", Path(p).stem)] = {
+                "mean_ms": r["cuda_event"]["median_ms"] / K, "call_p95_ms": r["cuda_event"]["p95_ms"],
+                "formula_ms": None if tk is None or tf is None else (tk + (K - 1) * tf) / K,
+                "key_ms": tk, "fresh_ms": tf}
+    rows = []
+    for e in per.values():
+        ss = e["sessions"].values()
+        e["median_mean_ms"] = st.median(v["mean_ms"] for v in ss)
+        f = [v["formula_ms"] for v in ss if v["formula_ms"] is not None]
+        e["median_formula_ms"] = st.median(f) if f else None
+        e["median_key_ms"] = st.median(v["key_ms"] for v in ss if v["key_ms"] is not None)
+        rows.append(e)
+    return {"timing_files": list(paths), "schedules": sorted(rows, key=lambda e: (e["model"], e["K"]))}
+
+
+def run_phase2(args: argparse.Namespace) -> int:
+    paths = _expand(args.timing)
+    if not paths:
+        raise SystemExit(f"no timing files match {args.timing}")
+    rep = phase2_report(paths)
+    for e in rep["schedules"]:
+        per = ", ".join(f"{s} {v['mean_ms']:.2f}" for s, v in sorted(e["sessions"].items()))
+        print(f"{e['model']} s={e['scale']:g} K={e['K']}: streamed mean {e['median_mean_ms']:.2f} ms/frame "
+              f"(median of {len(e['sessions'])} sessions: {per}); formula {e['median_formula_ms']:.2f} ms; "
+              f"worst frame = key {e['median_key_ms']:.2f} ms")
+    if args.out:
+        Path(args.out).write_text(json.dumps(rep, indent=1))
+        print("wrote", args.out)
+    return 0
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     args = parse_args(argv)
-    return run_gate0(args) if args.cmd == "gate0" else run_ceiling(args)
+    return {"gate0": run_gate0, "ceiling": run_ceiling, "phase2": run_phase2}[args.cmd](args)
 
 
 if __name__ == "__main__":
