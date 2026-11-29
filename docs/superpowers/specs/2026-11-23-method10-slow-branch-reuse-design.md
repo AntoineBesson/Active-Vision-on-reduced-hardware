@@ -195,6 +195,12 @@ not only reported, because Antoine named them the priority; see open point 2.)*
 If only H0 passes: the method stops as specified, and the write-up states the slack (how many ms
 an alignment step could cost and still pass), so a cheaper motion source can be judged later.
 
+**Gate 1 result (2026-11-29, `results/method10/gate1_score.log`):** PIDNet-S passes with finalists
+N/K2 (Δ +1.57 [+0.58, +2.25] at 5.52 ms mean) and N/K3 (Δ +1.39 [+0.37, +2.39] at 5.24 ms), moving
+recall vs the envelope +3.2 and +4.3 points with intervals above 0. BiSeNetV2 fails (best N +0.13,
+interval includes 0; its stale context costs little but its fresh pass saves too little). Phase 2
+runs PIDNet-S N/K2 and N/K3 only.
+
 ## Phase 2: the real thing, only after gate 1
 
 - **T4 timing:** 3 Colab sessions, the finalists end to end on streamed clips (key frames and
