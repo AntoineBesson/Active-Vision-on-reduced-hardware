@@ -200,6 +200,11 @@ epoch) and [m11_eval.sh](../scripts/cluster/m11_eval.sh) (one run's confusions o
    `gtFine/train/...`) and `scp` it to `~/avrh_data/`.
 4. Gate 1 scores all 400 clips, so `vps_train_all_chunk0.zip` must be in `~/avrh_data/` too.
 
+**Use a separate clone.** Jobs read the code from the clone at run time, so switching `~/avrh` to the
+Method 11 branch would change the code under any job of another method still queued or running there.
+Clone the branch once as `~/avrh-m11` and pass `REPO=$HOME/avrh-m11` in every `--export` (the scripts
+`cd` to `${REPO:-~/avrh}`); submit from inside `~/avrh-m11`.
+
 **Gate 0** (spec): per model, `EXTRA="--lr 0 --max-steps 20"` at `KIND=uniform SCALE=1` with
 `TAG=gate0_lr0`, then `EXTRA="--epochs 1"` at `KIND=uniform SCALE=0.5` with `TAG=gate0_ep1`;
 evaluate both on 5 clips of a chunk.

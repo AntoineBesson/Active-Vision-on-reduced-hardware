@@ -39,7 +39,7 @@ python -c "import zipfile, sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv
     "$HOME/avrh_data/vps_train_all_chunk$CHUNK.zip" "$VPS"
 export CITYSCAPES_VPS_ROOT=$VPS PIDNET_S_WEIGHTS=$HOME/avrh_data/PIDNet_S_Cityscapes_val.pt PYTHONUNBUFFERED=1
 
-cd ~/avrh
+cd "${REPO:-$HOME/avrh}"
 git log --oneline -1
 nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader
 

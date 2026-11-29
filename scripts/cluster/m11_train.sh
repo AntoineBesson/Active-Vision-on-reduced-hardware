@@ -43,7 +43,7 @@ python -c "import zipfile, sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv
     "$HOME/avrh_data/cityscapes_train.zip" "$CS"
 export PIDNET_S_WEIGHTS=$HOME/avrh_data/PIDNet_S_Cityscapes_val.pt PYTHONUNBUFFERED=1
 
-cd ~/avrh
+cd "${REPO:-$HOME/avrh}"
 git log --oneline -1
 nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader
 python -m pytest -q tests/test_method11.py
