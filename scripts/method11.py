@@ -228,6 +228,33 @@ def cmd_eval(args: argparse.Namespace) -> int:
 
 
 # --------------------------------------------------------------------------- #
+# summary
+# --------------------------------------------------------------------------- #
+def cmd_summary(args: argparse.Namespace) -> int:
+    """mIoU per (run, configuration) over the clips of the eval files given (gate 0's readout;
+    gate 1 is scored against the envelope separately)."""
+    import numpy as np
+
+    from eval.tradeoff import miou_of
+    from scripts.method3 import read_lines
+
+    totals: Dict[Any, Any] = {}
+    clips: Dict[Any, set] = {}
+    for f in args.files:
+        for r in read_lines(Path(f)):
+            key = (r["run"], r["name"])
+            conf = np.asarray(r["conf"], dtype=np.int64).sum(0)
+            totals[key] = conf if key not in totals else totals[key] + conf
+            clips.setdefault(key, set()).add(r["clip_id"])
+    rows = [{"run": k[0], "config": k[1], "clips": len(clips[k]), "miou": miou_of(v)} for k, v in sorted(totals.items())]
+    for r in rows:
+        print(f"{r['run']:40s} {r['config']:40s} clips {r['clips']:3d}  mIoU {100 * r['miou']:.2f}")
+    if args.out:
+        Path(args.out).write_text(json.dumps(rows, indent=1))
+    return 0
+
+
+# --------------------------------------------------------------------------- #
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -282,6 +309,11 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("--batch", type=int, default=4)
     ev.add_argument("--allow-val", action="store_true")
     ev.set_defaults(func=cmd_eval)
+
+    su = sub.add_parser("summary", help="mIoU per run and configuration from eval files.")
+    su.add_argument("files", nargs="+")
+    su.add_argument("--out", default=None)
+    su.set_defaults(func=cmd_summary)
     return p
 
 

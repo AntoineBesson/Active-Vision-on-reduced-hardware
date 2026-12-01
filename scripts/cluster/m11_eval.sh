@@ -16,7 +16,7 @@
 #
 # CHUNK: 0..3, from ~/avrh_data/vps_train_all_chunk$CHUNK.zip. RUN: a folder name under
 # ~/avrh_results/method11/runs. Output: ~/avrh_results/method11/eval/train_all/, appended clip by
-# clip (resumable).
+# clip (resumable). CLIPS=<id,id,...> scores only those clips (gate 0: 5 clips).
 set -euo pipefail
 : "${CHUNK:?}"
 OUT=$HOME/avrh_results/method11/eval/train_all
@@ -44,5 +44,7 @@ git log --oneline -1
 nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader
 
 mkdir -p "$OUT"
-python -u -m scripts.method11 eval "${WHAT[@]}" --split train_all --tag "c${CHUNK}of4" --out-dir "$OUT"
+# CLIPS (gate 0): comma-separated clip ids of this chunk; the tag then ends in _gate0
+if [ -n "${CLIPS:-}" ]; then SEL=(--clip-ids "$CLIPS" --tag "c${CHUNK}of4_gate0"); else SEL=(--tag "c${CHUNK}of4"); fi
+python -u -m scripts.method11 eval "${WHAT[@]}" --split train_all "${SEL[@]}" --out-dir "$OUT"
 echo JOB_OK

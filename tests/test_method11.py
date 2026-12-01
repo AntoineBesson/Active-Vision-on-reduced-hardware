@@ -163,3 +163,20 @@ def test_eval_cli_on_the_vps_fixture(tmp_path):
     assert np.asarray(rows[0]["conf"]).shape[1:] == (19, 19)
     assert method11.main(argv) == 0
     assert len([json.loads(line) for line in gzip.open(files[0], "rt")]) == len(rows)
+
+
+def test_summary_reads_eval_files(tmp_path, capsys):
+    import gzip
+
+    from scripts import method11
+
+    conf = np.zeros((1, 19, 19), dtype=np.int64)
+    conf[0, 0, 0], conf[0, 1, 1], conf[0, 1, 0] = 10, 10, 10
+    f = tmp_path / "e.jsonl.gz"
+    with gzip.open(f, "wt") as fh:
+        for clip in ("a", "b"):
+            fh.write(json.dumps({"run": "r", "name": "n", "clip_id": clip, "conf": conf.tolist()}) + "\n")
+    out = tmp_path / "s.json"
+    assert method11.main(["summary", str(f), "--out", str(out)]) == 0
+    rows = json.loads(out.read_text())
+    assert rows[0]["clips"] == 2 and abs(rows[0]["miou"] - 0.5) < 1e-9
