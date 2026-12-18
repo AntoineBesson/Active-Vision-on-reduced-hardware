@@ -268,32 +268,59 @@ def build_case(spec: Dict[str, Any], frame: torch.Tensor, use_graph: bool) -> Tu
     return (lambda: fn(frame)), rec
 
 
-def run_chunk(part: str, quick: bool, fused_default: bool, use_graph: bool, telemetry, cfg) -> Dict[str, Any]:
+def run_chunk(part: str, quick: bool, fused_default: bool, use_graph: bool, telemetry, cfg,
+              memory_fraction: float = 0.6) -> Dict[str, Any]:
+    """Capture and time one part. Each CUDA graph keeps a private memory pool, so, as in
+    ``scripts/latency_floor.py`` (``time_part``), captured graphs are timed as soon as the
+    reserved memory passes ``memory_fraction`` of the GPU, then released, and the next
+    sub-chunk starts with the anchors captured again (paired differences stay possible).
+    Without this cap the first Colab run segfaulted (exit -11) on the 16-graph baselines chunk."""
     torch.manual_seed(0)
     frame = torch.rand(1, 3, *FRAME, device="cuda").half()  # [0, 1], as the baselines' wrappers expect
-    specs = [{"name": f"anchor/{k}/{s:g}", "kind": "baseline", "args": (k, s, True)} for k, s in ANCHORS]
-    specs += case_specs(part, quick)
+    anchors = [{"name": f"anchor/{k}/{s:g}", "kind": "baseline", "args": (k, s, True)} for k, s in ANCHORS]
+    specs = case_specs(part, quick)
     if not fused_default:
-        specs = [{**sp, "args": tuple(False if a is True else a for a in sp["args"])} for sp in specs]
-    configs: Dict[str, Callable] = {}
+        flip = lambda sp: {**sp, "args": tuple(False if a is True else a for a in sp["args"])}  # noqa: E731
+        anchors, specs = [flip(a) for a in anchors], [flip(sp) for sp in specs]
+    total = torch.cuda.get_device_properties(0).total_memory
     records: Dict[str, Dict[str, Any]] = {}
-    for sp in specs:
-        fn, rec = build_case(sp, frame, use_graph)
-        records[sp["name"]] = rec
-        status = rec.get("error") or f"{rec.get('level')} ok"
-        print(f"  built {sp['name']:<34} {status}", flush=True)
-        if fn is not None:
-            configs[sp["name"]] = fn
-    t0 = time.time()
-    timed = _interleaved(configs, cfg["rounds"], cfg["iters"], cfg["warmup"], telemetry, cfg["round_warmup"])
-    for name, t in timed.items():
-        records[name]["timing"] = t
-        records[name]["median_ms"] = t["cuda_event"]["median"]
-        records[name]["p95_ms"] = t["cuda_event"].get("p95")
-    print(f"  timed {len(configs)} cases in {time.time() - t0:.0f} s", flush=True)
-    del configs
-    gc.collect()
-    torch.cuda.empty_cache()
+    i, sub = 0, 0
+    while i < len(specs) or sub == 0:
+        configs: Dict[str, Callable] = {}
+        names: List[str] = []
+
+        def add(sp: Dict[str, Any], name: str) -> None:
+            fn, rec = build_case(sp, frame, use_graph)
+            rec["subchunk"] = sub
+            records[name] = rec
+            status = rec.get("error") or f"{rec.get('level')} ok"
+            print(f"  built {name:<40} {status}", flush=True)
+            if fn is not None:
+                configs[name] = fn
+                names.append(name)
+
+        for a in anchors:
+            add(a, a["name"] if sub == 0 else f"{a['name']}@{sub}")
+        n_cases = 0
+        while i < len(specs):
+            add(specs[i], specs[i]["name"])
+            i += 1
+            n_cases += 1
+            if use_graph and torch.cuda.memory_reserved() > memory_fraction * total:
+                break
+        t0 = time.time()
+        timed = _interleaved(configs, cfg["rounds"], cfg["iters"], cfg["warmup"], telemetry, cfg["round_warmup"])
+        for name, t in timed.items():
+            records[name]["timing"] = t
+            records[name]["median_ms"] = t["cuda_event"]["median"]
+            records[name]["p95_ms"] = t["cuda_event"].get("p95")
+        print(f"  timed sub-chunk {sub}: {len(configs)} cases ({n_cases} + anchors), "
+              f"{torch.cuda.memory_reserved() / 2**30:.1f} GiB reserved, {time.time() - t0:.0f} s", flush=True)
+        del configs, timed
+        gc.collect()
+        torch.cuda.synchronize()
+        torch.cuda.empty_cache()
+        sub += 1
     return {"part": part, "cases": records}
 
 
@@ -388,8 +415,11 @@ def main(argv: Optional[List[str]] = None) -> None:
         print(report(load_sessions(files)))
         return
 
+    import faulthandler
+
     from eval.gpu_timing import GpuTelemetry, gpu_environment
 
+    faulthandler.enable()  # a native crash (segfault) prints the Python stack instead of a bare exit -11
     if not torch.cuda.is_available():
         raise SystemExit("needs a CUDA GPU (Colab: Runtime -> Change runtime type -> T4 GPU)")
     env = gpu_environment()

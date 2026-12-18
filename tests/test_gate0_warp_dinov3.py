@@ -53,3 +53,39 @@ def test_report_reads_sessions():
     assert "< PIDNet-S 0.75: yes (-1.00 ms)" in txt
     assert "< PIDNet-S 1.0: NO (+1.00 ms)" in txt
     assert "dfine/n/1: build: ModuleNotFoundError" in txt
+
+
+def test_run_chunk_splits_on_memory(monkeypatch):
+    """Graphs are timed in sub-chunks once reserved memory passes the cap; anchors repeat."""
+    reserved = {"v": 0}
+
+    def fake_build(sp, frame, use_graph):
+        reserved["v"] += 4
+        return (lambda: None), {"name": sp["name"], "level": "graph"}
+
+    timed_sets = []
+
+    def fake_interleaved(configs, *a):
+        timed_sets.append(list(configs))
+        return {n: {"cuda_event": {"median": 1.0, "p95": 1.0}} for n in configs}
+
+    class Props:
+        total_memory = 20
+
+    monkeypatch.setattr(g0, "build_case", fake_build)
+    monkeypatch.setattr(g0, "_interleaved", fake_interleaved)
+    monkeypatch.setattr(torch, "rand", lambda *a, **k: torch.zeros(1))
+    monkeypatch.setattr(torch.cuda, "get_device_properties", lambda i: Props())
+    monkeypatch.setattr(torch.cuda, "memory_reserved", lambda: reserved["v"])
+    monkeypatch.setattr(torch.cuda, "synchronize", lambda: None)
+
+    def empty():
+        reserved["v"] = 0
+
+    monkeypatch.setattr(torch.cuda, "empty_cache", empty)
+    out = g0.run_chunk("curves", True, True, True, None, g0.QUICK, memory_fraction=0.6)
+    cases = g0.case_specs("curves", True)
+    timed = [n for s in timed_sets for n in s if not n.startswith("anchor/")]
+    assert sorted(timed) == sorted(c["name"] for c in cases)
+    assert len(timed_sets) > 1 and all(s[0].startswith("anchor/pidnet_s/0.75") for s in timed_sets)
+    assert "anchor/pidnet_s/0.75@1" in out["cases"]
