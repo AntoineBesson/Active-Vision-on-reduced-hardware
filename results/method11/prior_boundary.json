@@ -1,0 +1,19 @@
+{
+ "frames": 2975,
+ "cell": 16,
+ "grid": [
+  64,
+  128
+ ],
+ "scales": [
+  0.25,
+  0.375,
+  0.5,
+  0.625,
+  0.75,
+  0.875,
+  1.0
+ ],
+ "mean_boundary_share": 0.013869805215787488,
+ "source": "Cityscapes train fine labels (gtFine/train)"
+}

@@ -1,0 +1,182 @@
+[
+ {
+  "run": "11/bisenetv2/U/c0.5/seed0",
+  "config": "5p/c0.5/uniform/r2u1",
+  "clips": 5,
+  "miou": 0.5050255858376241
+ },
+ {
+  "run": "11/bisenetv2/U/c1/seed0",
+  "config": "5p/c1/uniform/r2u1",
+  "clips": 5,
+  "miou": 0.5343655776105136
+ },
+ {
+  "run": "11/pidnet_s/U/c0.5/seed0",
+  "config": "5p/c0.5/uniform/r2u1",
+  "clips": 5,
+  "miou": 0.5102811748971401
+ },
+ {
+  "run": "11/pidnet_s/U/c1/seed0",
+  "config": "5p/c1/uniform/r2u1",
+  "clips": 5,
+  "miou": 0.5399294244870263
+ },
+ {
+  "run": "public/bisenetv2/multi",
+  "config": "5p/c0.25/uniform/r2u1",
+  "clips": 5,
+  "miou": 0.441584165719727
+ },
+ {
+  "run": "public/bisenetv2/multi",
+  "config": "5p/c0.3125/uniform/r2u1",
+  "clips": 5,
+  "miou": 0.468171336543426
+ },
+ {
+  "run": "public/bisenetv2/multi",
+  "config": "5p/c0.375/uniform/r2u1",
+  "clips": 5,
+  "miou": 0.4934477805317227
+ },
+ {
+  "run": "public/bisenetv2/multi",
+  "config": "5p/c0.4375/uniform/r2u1",
+  "clips": 5,
+  "miou": 0.5043582423568401
+ },
+ {
+  "run": "public/bisenetv2/multi",
+  "config": "5p/c0.5/uniform/r2u1",
+  "clips": 5,
+  "miou": 0.5088374288169403
+ },
+ {
+  "run": "public/bisenetv2/multi",
+  "config": "5p/c0.5625/uniform/r2u1",
+  "clips": 5,
+  "miou": 0.512724419224451
+ },
+ {
+  "run": "public/bisenetv2/multi",
+  "config": "5p/c0.625/uniform/r2u1",
+  "clips": 5,
+  "miou": 0.5201687216556617
+ },
+ {
+  "run": "public/bisenetv2/multi",
+  "config": "5p/c0.6875/uniform/r2u1",
+  "clips": 5,
+  "miou": 0.5246700136520628
+ },
+ {
+  "run": "public/bisenetv2/multi",
+  "config": "5p/c0.75/uniform/r2u1",
+  "clips": 5,
+  "miou": 0.5269912862028138
+ },
+ {
+  "run": "public/bisenetv2/multi",
+  "config": "5p/c0.8125/uniform/r2u1",
+  "clips": 5,
+  "miou": 0.5288783594119206
+ },
+ {
+  "run": "public/bisenetv2/multi",
+  "config": "5p/c0.875/uniform/r2u1",
+  "clips": 5,
+  "miou": 0.5296440789521832
+ },
+ {
+  "run": "public/bisenetv2/multi",
+  "config": "5p/c0.9375/uniform/r2u1",
+  "clips": 5,
+  "miou": 0.5321956690517733
+ },
+ {
+  "run": "public/bisenetv2/multi",
+  "config": "5p/c1/uniform/r2u1",
+  "clips": 5,
+  "miou": 0.5343655776105136
+ },
+ {
+  "run": "public/pidnet_s/multi",
+  "config": "5p/c0.25/uniform/r2u1",
+  "clips": 5,
+  "miou": 0.40002738966558193
+ },
+ {
+  "run": "public/pidnet_s/multi",
+  "config": "5p/c0.3125/uniform/r2u1",
+  "clips": 5,
+  "miou": 0.42518946414604086
+ },
+ {
+  "run": "public/pidnet_s/multi",
+  "config": "5p/c0.375/uniform/r2u1",
+  "clips": 5,
+  "miou": 0.4643307667071027
+ },
+ {
+  "run": "public/pidnet_s/multi",
+  "config": "5p/c0.4375/uniform/r2u1",
+  "clips": 5,
+  "miou": 0.45356303624569544
+ },
+ {
+  "run": "public/pidnet_s/multi",
+  "config": "5p/c0.5/uniform/r2u1",
+  "clips": 5,
+  "miou": 0.49548674099471285
+ },
+ {
+  "run": "public/pidnet_s/multi",
+  "config": "5p/c0.5625/uniform/r2u1",
+  "clips": 5,
+  "miou": 0.4824577478077385
+ },
+ {
+  "run": "public/pidnet_s/multi",
+  "config": "5p/c0.625/uniform/r2u1",
+  "clips": 5,
+  "miou": 0.5024714324380505
+ },
+ {
+  "run": "public/pidnet_s/multi",
+  "config": "5p/c0.6875/uniform/r2u1",
+  "clips": 5,
+  "miou": 0.5305803979362432
+ },
+ {
+  "run": "public/pidnet_s/multi",
+  "config": "5p/c0.75/uniform/r2u1",
+  "clips": 5,
+  "miou": 0.5482378832940645
+ },
+ {
+  "run": "public/pidnet_s/multi",
+  "config": "5p/c0.8125/uniform/r2u1",
+  "clips": 5,
+  "miou": 0.5196755855015844
+ },
+ {
+  "run": "public/pidnet_s/multi",
+  "config": "5p/c0.875/uniform/r2u1",
+  "clips": 5,
+  "miou": 0.5317797694306949
+ },
+ {
+  "run": "public/pidnet_s/multi",
+  "config": "5p/c0.9375/uniform/r2u1",
+  "clips": 5,
+  "miou": 0.5447376597980499
+ },
+ {
+  "run": "public/pidnet_s/multi",
+  "config": "5p/c1/uniform/r2u1",
+  "clips": 5,
+  "miou": 0.5399294244870263
+ }
+]
