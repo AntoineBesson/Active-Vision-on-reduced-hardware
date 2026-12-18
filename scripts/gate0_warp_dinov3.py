@@ -91,9 +91,18 @@ def count_bn(module: nn.Module) -> int:
     return sum(isinstance(m, nn.BatchNorm2d) for m in module.modules())
 
 
+#: dtype of the CPU paths: FP32 for ``--dry-run`` (output check), FP16 for ``--cpu-smoke``
+CPU_DTYPE = {"dtype": torch.float32}
+
+
 def _to(net: nn.Module, device: str) -> nn.Module:
-    """FP16 on the GPU (the timed form), FP32 on the CPU (``--dry-run``)."""
-    return (net.cuda().half() if device == "cuda" else net.to(device).float()).eval()
+    """FP16 on the GPU (the timed form); ``CPU_DTYPE`` on the CPU."""
+    return (net.cuda().half() if device == "cuda" else net.to(device=device, dtype=CPU_DTYPE["dtype"])).eval()
+
+
+def _sync(device: str) -> None:
+    if device == "cuda":
+        torch.cuda.synchronize()
 
 
 # --------------------------------------------------------------------------- #
@@ -124,6 +133,12 @@ def _dfine(size: str, scale: float, fused: bool, device: str = "cuda") -> Tuple[
     from dfine_seg.model.dfine import build_model
     from foveation.ops import downsample
 
+    from dfine_seg.model.arch import hybrid_encoder
+
+    # The encoder builds its sin-cos position embedding in FP32 at every forward (a plain attribute,
+    # not a buffer), so .half() misses it and q + pos turns FP32. Cast it to the activations' dtype.
+    hybrid_encoder.TransformerEncoderLayer.with_pos_embed = staticmethod(
+        lambda tensor, pos_embed: tensor if pos_embed is None else tensor + pos_embed.to(tensor.dtype))
     net = build_model(size, 19, False, "cpu", task="sem_seg").eval()
     bn0 = count_bn(net)
     if fused:
@@ -192,6 +207,27 @@ BUILDERS = {"baseline": _baseline, "dfine": _dfine, "ours": _ours}
 # --------------------------------------------------------------------------- #
 # Timing
 # --------------------------------------------------------------------------- #
+def _cpu_interleaved(configs, rounds, iters, warmup, round_warmup):
+    """Host-clock stand-in for :func:`_interleaved` (``--cpu-smoke``): same record layout."""
+    import numpy as np
+
+    from eval.cost import latency_stats
+
+    out = {}
+    with torch.no_grad():
+        for n, fn in configs.items():
+            for _ in range(warmup + round_warmup):
+                fn()
+            ts = []
+            for _ in range(max(1, rounds * iters)):
+                t0 = time.perf_counter()
+                fn()
+                ts.append((time.perf_counter() - t0) * 1e3)
+            out[n] = {"cuda_event": latency_stats(ts), "host": latency_stats(ts),
+                      "round_medians_ms": [float(np.median(ts))]}
+    return out
+
+
 def _interleaved(configs, rounds, iters, warmup, telemetry, round_warmup):
     from eval.gpu_timing import interleaved_benchmark
 
@@ -234,12 +270,13 @@ def _interleaved(configs, rounds, iters, warmup, telemetry, round_warmup):
     return out
 
 
-def build_case(spec: Dict[str, Any], frame: torch.Tensor, use_graph: bool) -> Tuple[Optional[Callable], Dict[str, Any]]:
+def build_case(spec: Dict[str, Any], frame: torch.Tensor, use_graph: bool,
+               device: str = "cuda") -> Tuple[Optional[Callable], Dict[str, Any]]:
     from eval.gpu_timing import cuda_graph
 
     rec: Dict[str, Any] = {"name": spec["name"]}
     try:
-        fn, net, info = BUILDERS[spec["kind"]](*spec["args"])
+        fn, net, info = BUILDERS[spec["kind"]](*spec["args"], device=device)
     except Exception as e:  # e.g. dfine-seg not installed
         rec.update({"error": f"build: {type(e).__name__}: {e}"})
         return None, rec
@@ -248,13 +285,13 @@ def build_case(spec: Dict[str, Any], frame: torch.Tensor, use_graph: bool) -> Tu
     with torch.no_grad():
         try:
             out = fn(frame)
-            torch.cuda.synchronize()
+            _sync(device)
             rec["output_shape"] = list(out.shape)
             rec["output_ok"] = list(out.shape) == [1, *FRAME]
         except Exception as e:
             rec.update({"error": f"forward: {type(e).__name__}: {e}"})
             return None, rec
-    if use_graph:
+    if use_graph and device == "cuda":
         try:
             replay = cuda_graph(fn, frame)
             # the graph reads the model's weights in place: keep the model alive as long as the graph.
@@ -267,26 +304,28 @@ def build_case(spec: Dict[str, Any], frame: torch.Tensor, use_graph: bool) -> Tu
             return replay, rec
         except Exception as e:
             rec["graph_error"] = f"{type(e).__name__}: {str(e)[:300]}"
-            torch.cuda.synchronize()
+            _sync(device)
     rec["level"] = "eager"
     return (lambda: fn(frame)), rec
 
 
 def run_chunk(part: str, quick: bool, fused_default: bool, use_graph: bool, telemetry, cfg,
-              memory_fraction: float = 0.6, max_graphs: int = 6) -> Dict[str, Any]:
+              memory_fraction: float = 0.6, max_graphs: int = 6, device: str = "cuda") -> Dict[str, Any]:
     """Capture and time one part. Each CUDA graph keeps a private memory pool, so, as in
     ``scripts/latency_floor.py`` (``time_part``), captured graphs are timed as soon as the
     reserved memory passes ``memory_fraction`` of the GPU, then released, and the next
     sub-chunk starts with the anchors captured again (paired differences stay possible).
     Without this cap the first Colab run segfaulted (exit -11) on the 16-graph baselines chunk."""
     torch.manual_seed(0)
-    frame = torch.rand(1, 3, *FRAME, device="cuda").half()  # [0, 1], as the baselines' wrappers expect
+    cuda = device == "cuda"
+    # [0, 1], as the baselines' wrappers expect; FP16 on the GPU, CPU_DTYPE in --cpu-smoke
+    frame = torch.rand(1, 3, *FRAME, device=device).to(torch.float16 if cuda else CPU_DTYPE["dtype"])
     anchors = [{"name": f"anchor/{k}/{s:g}", "kind": "baseline", "args": (k, s, True)} for k, s in ANCHORS]
     specs = case_specs(part, quick)
     if not fused_default:
         flip = lambda sp: {**sp, "args": tuple(False if a is True else a for a in sp["args"])}  # noqa: E731
         anchors, specs = [flip(a) for a in anchors], [flip(sp) for sp in specs]
-    total = torch.cuda.get_device_properties(0).total_memory
+    total = torch.cuda.get_device_properties(0).total_memory if cuda else 0
     records: Dict[str, Dict[str, Any]] = {}
     i, sub = 0, 0
     while i < len(specs) or sub == 0:
@@ -294,7 +333,7 @@ def run_chunk(part: str, quick: bool, fused_default: bool, use_graph: bool, tele
         names: List[str] = []
 
         def add(sp: Dict[str, Any], name: str) -> None:
-            fn, rec = build_case(sp, frame, use_graph)
+            fn, rec = build_case(sp, frame, use_graph, device)
             rec["subchunk"] = sub
             records[name] = rec
             status = rec.get("error") or f"{rec.get('level')} ok"
@@ -310,26 +349,32 @@ def run_chunk(part: str, quick: bool, fused_default: bool, use_graph: bool, tele
             add(specs[i], specs[i]["name"])
             i += 1
             n_cases += 1
-            if use_graph and (torch.cuda.memory_reserved() > memory_fraction * total or len(configs) >= max_graphs):
+            if len(configs) >= max_graphs or (cuda and use_graph
+                                                and torch.cuda.memory_reserved() > memory_fraction * total):
                 break
         # replay every callable once, in order, named: if a replay crashes, the log says which
         for name in names:
             print(f"  replay check {name}", flush=True)
             with torch.no_grad():
                 configs[name]()
-            torch.cuda.synchronize()
+            _sync(device)
         t0 = time.time()
-        timed = _interleaved(configs, cfg["rounds"], cfg["iters"], cfg["warmup"], telemetry, cfg["round_warmup"])
+        if cuda:
+            timed = _interleaved(configs, cfg["rounds"], cfg["iters"], cfg["warmup"], telemetry, cfg["round_warmup"])
+        else:
+            timed = _cpu_interleaved(configs, cfg["rounds"], cfg["iters"], cfg["warmup"], cfg["round_warmup"])
         for name, t in timed.items():
             records[name]["timing"] = t
-            records[name]["median_ms"] = t["cuda_event"]["median"]
-            records[name]["p95_ms"] = t["cuda_event"].get("p95")
-        print(f"  timed sub-chunk {sub}: {len(configs)} cases ({n_cases} + anchors), "
-              f"{torch.cuda.memory_reserved() / 2**30:.1f} GiB reserved, {time.time() - t0:.0f} s", flush=True)
+            records[name]["median_ms"] = t["cuda_event"]["median_ms"]  # eval.cost.latency_stats keys
+            records[name]["p95_ms"] = t["cuda_event"]["p95_ms"]
+        mem = f"{torch.cuda.memory_reserved() / 2**30:.1f} GiB reserved, " if cuda else ""
+        print(f"  timed sub-chunk {sub}: {len(configs)} cases ({n_cases} + anchors), {mem}{time.time() - t0:.0f} s",
+              flush=True)
         del configs, timed
         gc.collect()
-        torch.cuda.synchronize()
-        torch.cuda.empty_cache()
+        if cuda:
+            torch.cuda.synchronize()
+            torch.cuda.empty_cache()
         sub += 1
     return {"part": part, "cases": records}
 
@@ -413,9 +458,26 @@ def main(argv: Optional[List[str]] = None) -> None:
     p.add_argument("--telemetry-interval", type=float, default=0.02, help="NVML sampling period (s), plan guardrail 5")
     p.add_argument("--report", nargs="*", help="print the Gate 0 table from these gate0_*.json files and exit")
     p.add_argument("--dry-run", action="store_true", help="build every case on the CPU and check its output; no timing")
+    p.add_argument("--cpu-smoke", action="store_true",
+                   help="run the whole timed path on the CPU in FP16 (1 iteration per case); fails if any case has no time")
     args = p.parse_args(argv)
     parts = [x.strip() for x in args.parts.split(",") if x.strip()]
 
+    if args.cpu_smoke:
+        # the whole timed path (build, BN folding, FP16 forward, replay check, timing, JSON, report) on the
+        # CPU in FP16, one iteration per case: the Colab run's bugs, without a GPU
+        CPU_DTYPE["dtype"] = torch.float16
+        smoke = dict(rounds=1, iters=1, warmup=0, round_warmup=0)
+        res = {"session": "cpu-smoke", "chunks": [run_chunk(pt, args.quick, not args.no_fuse, False, None, smoke,
+                                                             max_graphs=args.max_graphs, device="cpu")
+                                                   for pt in parts]}
+        text = report([res])
+        print(text)
+        bad = [n for c in res["chunks"] for n, r in c["cases"].items() if "median_ms" not in r]
+        print(f"cpu smoke: {len(bad)} case(s) without a time" + (f": {bad}" if bad else ""))
+        if bad:
+            raise SystemExit(1)
+        return
     if args.dry_run:
         res = dry_run(parts, args.quick)
         bad = [n for n, r in res.items() if not r["ok"]]

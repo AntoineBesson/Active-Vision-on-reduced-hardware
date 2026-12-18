@@ -59,7 +59,7 @@ def test_run_chunk_splits_on_memory(monkeypatch):
     """Graphs are timed in sub-chunks once reserved memory passes the cap; anchors repeat."""
     reserved = {"v": 0}
 
-    def fake_build(sp, frame, use_graph):
+    def fake_build(sp, frame, use_graph, device="cuda"):
         reserved["v"] += 4
         return (lambda: None), {"name": sp["name"], "level": "graph"}
 
@@ -67,7 +67,8 @@ def test_run_chunk_splits_on_memory(monkeypatch):
 
     def fake_interleaved(configs, *a):
         timed_sets.append(list(configs))
-        return {n: {"cuda_event": {"median": 1.0, "p95": 1.0}} for n in configs}
+        from eval.cost import latency_stats
+        return {n: {"cuda_event": latency_stats([1.0])} for n in configs}
 
     class Props:
         total_memory = 20
@@ -101,7 +102,7 @@ def test_build_case_keeps_model_alive(monkeypatch):
     class Net(torch.nn.Module):
         pass
 
-    def builder(*a):
+    def builder(*a, **k):
         net = Net()
         refs["net"] = weakref.ref(net)
         return (lambda x: x), net, {}
