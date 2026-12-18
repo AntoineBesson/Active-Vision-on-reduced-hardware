@@ -133,18 +133,26 @@ def _dfine(size: str, scale: float, fused: bool, device: str = "cuda") -> Tuple[
     from dfine_seg.model.dfine import build_model
     from foveation.ops import downsample
 
-    from dfine_seg.model.arch import hybrid_encoder
-
-    # The encoder builds its sin-cos position embedding in FP32 at every forward (a plain attribute,
-    # not a buffer), so .half() misses it and q + pos turns FP32. Cast it to the activations' dtype.
-    hybrid_encoder.TransformerEncoderLayer.with_pos_embed = staticmethod(
-        lambda tensor, pos_embed: tensor if pos_embed is None else tensor + pos_embed.to(tensor.dtype))
-    net = build_model(size, 19, False, "cpu", task="sem_seg").eval()
+    # Fixed input size -> the encoder precomputes its sin-cos position embeddings once (D-FINE's own
+    # inference path). They are plain attributes, not buffers, so .to()/.half() miss them: move and
+    # cast them here. Otherwise every forward builds them on the CPU and copies them over, which
+    # CUDA-graph capture refuses ("Cannot copy between CPU and CUDA tensors"), and they stay FP32
+    # ("expected mat1 and mat2 to have the same dtype").
+    in_hw = (max(1, round(FRAME[0] * scale)), max(1, round(FRAME[1] * scale)))  # = downsample's size
+    net = build_model(size, 19, False, "cpu", img_size=list(in_hw), task="sem_seg").eval()
     bn0 = count_bn(net)
     if fused:
         net.deploy()  # the authors' reparameterisation for inference
         net = fold_bn(net)
     net = _to(net, device)
+    dtype = next(net.parameters()).dtype
+    n_pe = 0
+    for m in net.modules():
+        for k in [k for k, v in vars(m).items() if k.startswith("pos_embed") and torch.is_tensor(v)]:
+            setattr(m, k, getattr(m, k).to(device=device, dtype=dtype))
+            n_pe += 1
+    if n_pe == 0:
+        raise RuntimeError("D-FINE-seg: no precomputed pos_embed found (dfine-seg version changed?)")
 
     def fn(frame: torch.Tensor) -> torch.Tensor:
         small = downsample(frame, scale)  # frames are in [0, 1], what the D-FINE-seg net takes
