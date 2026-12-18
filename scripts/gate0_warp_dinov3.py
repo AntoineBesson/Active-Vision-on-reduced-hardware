@@ -257,6 +257,10 @@ def build_case(spec: Dict[str, Any], frame: torch.Tensor, use_graph: bool) -> Tu
     if use_graph:
         try:
             replay = cuda_graph(fn, frame)
+            # the graph reads the model's weights in place: keep the model alive as long as the graph.
+            # (eval.gpu_timing.cuda_graph keeps only the graph and its input; without this the weights
+            # were freed when this function returned -> illegal memory access / segfault on replay)
+            replay.keep_alive = (fn, net)
             replay()
             torch.cuda.synchronize()
             rec["level"] = "graph"
@@ -406,7 +410,7 @@ def main(argv: Optional[List[str]] = None) -> None:
     p.add_argument("--eager", action="store_true", help="no CUDA graphs")
     p.add_argument("--strict-t4", action="store_true", help="refuse to run on anything but a Tesla T4")
     p.add_argument("--max-graphs", type=int, default=6, help="CUDA graphs alive at once (anchors included)")
-    p.add_argument("--telemetry-interval", type=float, default=0.1, help="NVML sampling period (s)")
+    p.add_argument("--telemetry-interval", type=float, default=0.02, help="NVML sampling period (s), plan guardrail 5")
     p.add_argument("--report", nargs="*", help="print the Gate 0 table from these gate0_*.json files and exit")
     p.add_argument("--dry-run", action="store_true", help="build every case on the CPU and check its output; no timing")
     args = p.parse_args(argv)

@@ -89,3 +89,36 @@ def test_run_chunk_splits_on_memory(monkeypatch):
     assert sorted(timed) == sorted(c["name"] for c in cases)
     assert len(timed_sets) > 1 and all(s[0].startswith("anchor/pidnet_s/0.75") for s in timed_sets)
     assert "anchor/pidnet_s/0.75@1" in out["cases"]
+
+
+def test_build_case_keeps_model_alive(monkeypatch):
+    """Regression (Colab, 2026-12-18): a captured graph outlived its model's weights."""
+    import gc
+    import weakref
+
+    refs = {}
+
+    class Net(torch.nn.Module):
+        pass
+
+    def builder(*a):
+        net = Net()
+        refs["net"] = weakref.ref(net)
+        return (lambda x: x), net, {}
+
+    def fake_graph(fn, frame):
+        def replay():
+            return None
+        return replay
+
+    monkeypatch.setitem(g0.BUILDERS, "fake", builder)
+    import eval.gpu_timing as gt
+
+    monkeypatch.setattr(gt, "cuda_graph", fake_graph)
+    monkeypatch.setattr(torch.cuda, "synchronize", lambda: None)
+    replay, rec = g0.build_case({"name": "x", "kind": "fake", "args": ()}, torch.zeros(1, 3, 1024, 2048), True)
+    gc.collect()
+    assert rec["level"] == "graph" and refs["net"]() is not None
+    del replay
+    gc.collect()
+    assert refs["net"]() is None
