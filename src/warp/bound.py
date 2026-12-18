@@ -117,8 +117,11 @@ def warped_pass(model: torch.nn.Module, frame: torch.Tensor, grid: WarpGrid, sca
 class _Frame:
     """The passes and saliencies of one timing ("now" or "prev") of a labelled frame, made on demand."""
 
-    def __init__(self, model: torch.nn.Module, frame: torch.Tensor, cell: int):
-        self.model, self.frame, self.cell = model, frame, cell
+    def __init__(self, model: torch.nn.Module, frame: torch.Tensor, cell: int,
+                 valid: Optional[torch.Tensor] = None):
+        # valid: (H, W) bool, the scored pixels (label != ignore) of the labelled frame; saliency
+        # outside them is dropped (oracle.saliency). None: every pixel counts.
+        self.model, self.frame, self.cell, self.valid = model, frame, cell, valid
         h, w = frame.shape[-2:]
         self.small = (max(1, h // MOTION_FACTOR), max(1, w // MOTION_FACTOR))
         self._passes: Dict[float, torch.Tensor] = {}
@@ -133,15 +136,19 @@ class _Frame:
         key = (kind, sigma, scale if kind == "E" else None)
         if key not in self._sal:
             uniform = self.labels(scale) if kind == "E" else None
-            self._sal[key] = saliency(kind, self.labels(TEACHER_SCALE), uniform, sigma, self.cell)
+            self._sal[key] = saliency(kind, self.labels(TEACHER_SCALE), uniform, sigma, self.cell, valid=self.valid)
         return self._sal[key]
 
 
 def bound_clip(dataset, index: int, model: torch.nn.Module, cfgs: Sequence[WarpConfig], device,
                allow_any_frame_size: bool = False, cell: int = SAL_CELL, batch: int = 1,
                resize_refs: bool = False, resample: str = RESAMPLE,
-               d_max: Optional[float] = None) -> Dict[str, np.ndarray]:
+               d_max: Optional[float] = None, scored_only: bool = True) -> Dict[str, np.ndarray]:
     """Configuration name -> (19, 19) int64 confusion summed over the clip's labelled frames.
+
+    ``scored_only`` (audit 2026-12-18, B-02): the oracle saliency counts only the pixels the score
+    reads (label != ignore), so the ego-vehicle hood takes none. False reproduces the runs made
+    before that date.
 
     ``batch``: warped images of one scale run through the network together (the predictions are
     the same up to the floating-point noise of batched kernels). ``resize_refs``: also return, for
@@ -178,12 +185,13 @@ def bound_clip(dataset, index: int, model: torch.nn.Module, cfgs: Sequence[WarpC
             size = tuple(now.shape[-2:])
             if not allow_any_frame_size and size != FRAME:
                 raise ValueError(f"frame is {size[0]}x{size[1]}; the T4 latency tables are for {FRAME[0]}x{FRAME[1]}")
-            frames = {"now": _Frame(model, now, cell)}
-            frames["prev"] = frames["now"] if t == 0 else _Frame(
-                model, frame_to_tensor(dataset.load_frame(index, t - 1), device), cell)
             label = torch.from_numpy(np.asarray(dataset.load_label(index, t), dtype=np.int64)).to(device)
             if tuple(label.shape) != size:
                 raise ValueError(f"clip {clip_id} frame {t}: label {tuple(label.shape)} and frame {size} differ")
+            valid = (label != IGNORE) if scored_only else None
+            frames = {"now": _Frame(model, now, cell, valid)}
+            frames["prev"] = frames["now"] if t == 0 else _Frame(
+                model, frame_to_tensor(dataset.load_frame(index, t - 1), device), cell, valid)
             for scale, group in by_scale.items():
                 if resize_refs:
                     conf[resize_ref_name(scale)] += _confusion_t(label, frames["now"].labels(scale))

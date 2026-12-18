@@ -124,3 +124,16 @@ def test_cell_share_above_rho_is_moving_cells():
     assert share.shape == (grid.num_cells,) and float(share.min()) >= 0 and float(share.max()) <= 1
     for rho in (0.0, 0.3, 0.5, 0.7):
         assert torch.equal(share > rho, moving_cells(motion, grid, 128, rho))
+
+
+def test_warp_memory_zeroes_the_confidence_of_uncovered_pixels():
+    """Audit B-10: after a shift, pixels with no source get confidence 0 (the context wins there)
+    instead of the replicated border's confidence."""
+    from reuse.method import MOTION_FACTOR, warp_memory
+
+    h, w = 8 * MOTION_FACTOR, 16 * MOTION_FACTOR
+    labels = torch.zeros(h, w, dtype=torch.long)
+    conf = torch.full((h // MOTION_FACTOR, w // MOTION_FACTOR), 200, dtype=torch.uint8)
+    H = torch.tensor([[1, 0, 3 * MOTION_FACTOR], [0, 1, 0], [0, 0, 1]], dtype=torch.float64)  # 3 cells right
+    _, out = warp_memory(labels, conf, H)
+    assert torch.all(out[:, :3] == 0) and torch.all(out[:, 4:] == 200)

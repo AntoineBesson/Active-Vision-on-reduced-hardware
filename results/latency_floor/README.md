@@ -103,7 +103,10 @@ latency can therefore be estimated from these tables, with only the finalists
 timed end to end.
 
 **6. Realised vs FLOPs-implied speedup** (graph, against the same model at
-full frame; range over the three sessions):
+full frame; range over the three sessions). Caveat (audit 2026-12-18, D-07): the full
+frame here is the bare backbone (`area`) while the foveated side is end to end, so these
+speedups are understated by about 6-11 % (e.g. PIDNet-S 0.25 + 4×384: 1.86× e2e/e2e,
+BiSeNetV2: 2.31×).
 
 | Context + glimpses | ms | Speedup | FLOPs-implied | Realised / implied |
 | --- | --- | --- | --- | --- |

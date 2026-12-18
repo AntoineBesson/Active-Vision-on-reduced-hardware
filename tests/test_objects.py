@@ -155,6 +155,8 @@ torch = pytest.importorskip("torch")
 class _WithInstances:
     """The val fixture with a ``panoptic_inst``-style map: one object per thing class."""
 
+    label_mapper = None  # annotation_ids below already gives divisor-coded ids
+
     def __init__(self, vps):
         self.vps = vps
 
@@ -230,3 +232,11 @@ def test_upper_edge_and_families():
     assert so._family("4o-N/c0.5/g384/k4") == "method2_screen"
     assert so._family("4o-A/c0.5/g384/ainf/k4") == "method4"
     assert so._family("ff/0.75") == "fullframe"
+
+
+def test_ground_truth_refuses_rgb_panoptic_ids(vps):
+    """Audit B-12: val's default panoptic_video ids are random RGB colours, not train id x 1000."""
+    from scripts import objects as so
+
+    with pytest.raises(SystemExit, match="panoptic_inst"):
+        so.clip_ground_truth(vps, 0, [int(np.flatnonzero(vps.labeled_mask(0))[0])])

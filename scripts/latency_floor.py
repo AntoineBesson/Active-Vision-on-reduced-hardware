@@ -319,8 +319,10 @@ def reuse_cases(s: Dict[str, Any]) -> List[Dict[str, Any]]:
     def warps(_):
         return warp_memory(labels, conf, H)
 
+    c_labels, c_conf = labels.flip(1).contiguous(), conf.flip(1).contiguous()  # outside the timed call (B-13)
+
     def fusion(_):
-        return fuse(labels, conf, labels.flip(1), conf.flip(1))
+        return fuse(labels, conf, c_labels, c_conf)
 
     cases = []
     for sp in reuse_specs(s):
@@ -431,11 +433,31 @@ def final_cases(models: Dict[str, torch.nn.Module], finalists: Path) -> List[Dic
                       "glimpse_model": c["glimpse_model"], "config": asdict(c["config"]), "timed_as": c["timed_as"],
                       "train_miou": c["finalist"].get("miou"), "predicted_median_ms": c["finalist"].get("latency_ms"),
                       "gflops": gflops(seg, x), "fn": seg, "x": x})
+    refs = []
     for model, scale in fullframe_points():
         full = fullframe_fn(models[model], scale)
-        cases.append({"name": f"final/fullframe/{model}/{scale:g}", "kind": "fullframe", "model": model,
-                      "scale": scale, "gflops": gflops(full, x), "fn": full, "x": x})
-    return cases
+        refs.append({"name": f"final/fullframe/{model}/{scale:g}", "kind": "fullframe", "model": model,
+                     "scale": scale, "gflops": gflops(full, x), "fn": full, "x": x})
+    return interleave(cases, refs)
+
+
+def interleave(cases: List[Dict[str, Any]], refs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """``refs`` spread evenly among ``cases``. :func:`time_part` captures graphs in memory-bound
+    chunks in list order; appending the references put all of them alone in the last chunk, timed
+    at other clocks than the finalists (audit 2026-12-18, B-06: final-s2's last chunk ran 11.5 %
+    slower). Spread out, every chunk holds some of both."""
+    if not cases or not refs:
+        return list(cases) + list(refs)
+    out: List[Dict[str, Any]] = []
+    n, m = len(cases), len(refs)
+    j = 0
+    for i, c in enumerate(cases):
+        while j < m and j * n <= i * m:
+            out.append(refs[j])
+            j += 1
+        out.append(c)
+    out.extend(refs[j:])
+    return out
 
 
 def fullframe_fn(net: torch.nn.Module, scale: float) -> Callable[[torch.Tensor], torch.Tensor]:

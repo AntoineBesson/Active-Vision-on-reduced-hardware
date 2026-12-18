@@ -108,9 +108,23 @@ def load_bins(path: Optional[str]) -> Optional[Dict[str, Any]]:
 # Ground truth of a clip
 # --------------------------------------------------------------------------- #
 def clip_ground_truth(dataset, index: int, labeled_t: Sequence[int]):
-    """(instance maps, FrameObjects) of the clip's labelled frames."""
-    from eval.objects import frame_objects
+    """(instance maps, FrameObjects) of the clip's labelled frames.
 
+    The objects are read from ``panoptic_inst``-style ids (train id x 1000 + object). Val's default
+    annotations (``panoptic_video``) are COCO-panoptic RGB ids whose values mean nothing here, so a
+    dataset whose ids are not divisor-coded is refused (audit 2026-12-18, B-12): on val, load
+    the split with ``annotation_subdir: panoptic_inst`` and the divisor label mapping (as
+    train_all in configs/cityscapes_vps.yaml)."""
+    from eval.objects import LABEL_DIVISOR, frame_objects
+
+    try:
+        mapper = getattr(dataset, "label_mapper", None)
+    except ValueError:  # no label mapping configured: let annotation_ids report it
+        mapper = None
+    rule = getattr(getattr(mapper, "config", None), "id_rule", None)
+    if rule is not None and (rule != "divisor" or int(mapper.config.label_divisor) != LABEL_DIVISOR):
+        raise SystemExit(f"objects need divisor-coded instance ids (panoptic_inst, divisor {LABEL_DIVISOR}); "
+                         f"this split's annotations use id_rule {rule!r}: set annotation_subdir to panoptic_inst")
     maps, objs = [], []
     for t in labeled_t:
         inst = dataset.annotation_ids(index, int(t))

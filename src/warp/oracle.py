@@ -83,13 +83,24 @@ def smooth(grid: torch.Tensor, sigma: float) -> torch.Tensor:
 
 
 def saliency(kind: str, teacher: torch.Tensor, uniform: Optional[torch.Tensor], sigma: float,
-             cell: int = SAL_CELL) -> torch.Tensor:
+             cell: int = SAL_CELL, valid: Optional[torch.Tensor] = None) -> torch.Tensor:
     """(H / cell, W / cell) float saliency of ``kind`` ("E", "B" or "S"): the share of the cell's
-    pixels in the mask, smoothed by a Gaussian of ``sigma`` cells."""
+    pixels in the mask, smoothed by a Gaussian of ``sigma`` cells.
+
+    ``valid``: (H, W) bool, the pixels the score reads (label != ignore). Pixels outside it never
+    count, so the never-scored ego-vehicle hood at the bottom of the frame takes no saliency
+    (audit 2026-12-18, B-02: the same fix as the amendment of 2026-11-17 for the static prior P,
+    which had not reached the per-frame oracle). ``None``: every pixel counts (the runs before
+    2026-12-18)."""
     if kind not in KINDS:
         raise ValueError(f"unknown saliency {kind!r}, expected one of {KINDS}")
     h, w = teacher.shape[-2:]
     if h % cell or w % cell:
         raise ValueError(f"frame {h}x{w} is not a whole number of {cell}-px saliency cells")
-    mask = pixel_mask(kind, teacher, uniform).float()
+    mask = pixel_mask(kind, teacher, uniform)
+    if valid is not None:
+        if tuple(valid.shape) != (h, w):
+            raise ValueError(f"valid {tuple(valid.shape)} and teacher {(h, w)} differ in shape")
+        mask = mask & valid.to(torch.bool)
+    mask = mask.float()
     return smooth(F.avg_pool2d(mask[None, None], cell)[0, 0], sigma)

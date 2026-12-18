@@ -91,8 +91,9 @@ def test_bound_equals_one_warped_pass_per_config(vps, oracle_backbone):
             label = torch.from_numpy(np.asarray(vps.load_label(2, t), dtype=np.int64))
             teach = {f: full_pass(oracle_backbone, x, 1.0, (4, 8))[0] for f, x in (("now", now), ("prev", prev))}
             unif_prev = full_pass(oracle_backbone, prev, 0.5, (4, 8))[0]
-            grids = [make_grid(saliency("E", teach["prev"], unif_prev, 1, CELL), 0.75, 0.5),
-                     make_grid(saliency("B", teach["now"], None, 4, CELL), 0.5, 0.5),
+            valid = label != 255  # the oracle reads the scored pixels only (audit B-02)
+            grids = [make_grid(saliency("E", teach["prev"], unif_prev, 1, CELL, valid=valid), 0.75, 0.5),
+                     make_grid(saliency("B", teach["now"], None, 4, CELL, valid=valid), 0.5, 0.5),
                      make_grid(torch.zeros(2, 4), 0.0, 0.5)]
             for c, g in zip(cfgs, grids):
                 expected[c.name()] += _confusion_t(label, warped_pass(oracle_backbone, now, g, 0.5)).numpy()

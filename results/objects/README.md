@@ -1,4 +1,4 @@
-# Per-object recall by size and motion — protocol (no results yet)
+# Per-object recall by size and motion — protocol and results (train_all)
 
 Every thing instance (person, rider, car, truck, bus, train, motorcycle, bicycle) of every
 labelled frame of VPS `train_all` is scored on its own: **found** when its local IoU with the
@@ -60,7 +60,18 @@ full-frame curve at equal mean latency (T4). Brackets are the 95% clip bootstrap
 | pidnet_s | 0.626 at 10.7 ms (0.75), 0.698 at 19.4 ms (1) | −9.0 pts [−9.6, −8.3] (0.591 at 17.3 ms) | −23.4 pts [−24.7, −22.0] (0.424 at 14.6 ms) | −8.8 pts [−9.5, −8.1] at 17.3 ms |
 | bisenetv2 | 0.647 at 17.8 ms (0.75), 0.705 at 31.2 ms (1) | −1.2 pts [−1.5, −0.8] (0.680 at 27.9 ms) | −15.4 pts [−16.4, −14.5] (0.510 at 21.7 ms) | −0.7 pts [−1.1, −0.4] at 27.0 ms |
 
-Reading: on small moving objects, no method reaches the full-frame curve at equal latency, for
+> **Correction (audit of 2026-12-18, B-01).** The full-frame latencies above are the bare
+> backbone (`area`), while Methods 3 and 4 are priced with their post-processing (upsample,
+> argmax, confidence). Repriced with the same parts on both sides (backbone + post), the
+> BiSeNetV2 point estimates move from negative to positive: Method 4 B y0.05 −2.66 → +1.31,
+> y0.02 −1.16 → +0.67, Method 2 screen k4 −0.84 → +1.31, y0.02 −0.74 → +1.11 pts (against the
+> measured end-to-end FP16 full frame: −0.63, −0.17, +0.23, +0.26). PIDNet-S stays far below
+> (Method 4 B y0.02 −6.9). These are 0-ms oracle selectors, not deployable policies, and the
+> repriced intervals are not computed yet: the sentence below holds for PIDNet-S only until
+> `objects report` is re-run on the corrected Method 3/4 scores (see
+> docs/audit/2026-12-18-audit-response.md).
+
+Reading (as first written, see the correction above): on small moving objects, no method reaches the full-frame curve at equal latency, for
 either model; every best Δ has a CI entirely below zero. The 0.75 point sits well above the
 straight line between 0.5 and 1, so it turns the earlier +1.1 pts of Method 4 B on bisenetv2
 (read against that line) into −2.7 pts. Method 4 B comes closest on bisenetv2 (about −1 pt

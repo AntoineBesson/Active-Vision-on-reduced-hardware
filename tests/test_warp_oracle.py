@@ -83,3 +83,17 @@ def test_bad_inputs_raise():
         saliency("S", torch.zeros(20, 32, dtype=torch.long), None, 1.0)
     with pytest.raises(ValueError):
         smooth(torch.zeros(2, 2), -1.0)
+
+
+def test_saliency_ignores_the_unscored_pixels():
+    """Audit B-02: with ``valid`` the never-scored hood takes no saliency."""
+    teacher = torch.zeros(32, 64, dtype=torch.long)
+    uniform = torch.ones(32, 64, dtype=torch.long)  # disagrees everywhere
+    valid = torch.ones(32, 64, dtype=torch.bool)
+    valid[-16:] = False  # the bottom row of cells is the hood
+    plain = saliency("E", teacher, uniform, 0, 16)
+    masked = saliency("E", teacher, uniform, 0, 16, valid=valid)
+    assert torch.all(plain == 1)
+    assert torch.all(masked[-1] == 0) and torch.all(masked[:-1] == 1)
+    with pytest.raises(ValueError):
+        saliency("E", teacher, uniform, 0, 16, valid=valid[:-1])

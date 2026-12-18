@@ -100,3 +100,18 @@ def test_m5final_times_each_models_finalists_with_the_full_frame_curve(tmp_path)
     (tmp_path / "finalists_pidnet_s_scored.json").write_text(json.dumps({"gate_b": "stop", "finalists": []}))
     with pytest.raises(SystemExit, match="gate B"):
         m5final_specs(str(tmp_path / "finalists_{model}_scored.json"))
+
+
+def test_interleave_spreads_the_references_among_the_finalists():
+    """Audit B-06: the full-frame references are no longer all at the end (one chunk alone)."""
+    from scripts.latency_floor import interleave
+
+    cases = [{"name": f"f{i}"} for i in range(30)]
+    refs = [{"name": f"r{i}"} for i in range(10)]
+    out = [c["name"] for c in interleave(cases, refs)]
+    assert sorted(out) == sorted(c["name"] for c in cases + refs)
+    assert [n for n in out if n.startswith("f")] == [c["name"] for c in cases]
+    assert [n for n in out if n.startswith("r")] == [c["name"] for c in refs]
+    pos = [i for i, n in enumerate(out) if n.startswith("r")]
+    assert pos[0] < 4 and max(b - a for a, b in zip(pos, pos[1:])) <= 5  # one in every ~4 cases
+    assert interleave([], refs) == refs and interleave(cases, []) == cases

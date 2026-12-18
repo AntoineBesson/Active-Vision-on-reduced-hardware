@@ -416,8 +416,18 @@ def cmd_merge(args: argparse.Namespace) -> int:
 # --------------------------------------------------------------------------- #
 # score
 # --------------------------------------------------------------------------- #
-def fullframe_ref(ff_dir: Path, model: str, split: str, tables, clip_ids: Sequence[str]) -> Dict[str, Any]:
-    """The model's full-frame curve on ``clip_ids``: mIoU per scale and the T4 median / p95."""
+def fullframe_ref(ff_dir: Path, model: str, split: str, tables, clip_ids: Sequence[str],
+                  price: str = "same_parts") -> Dict[str, Any]:
+    """The model's full-frame curve on ``clip_ids``: mIoU per scale and the T4 median / p95.
+
+    Priced with the same parts as the methods (Method 3's ``predict_reuse_frame``, Method 4's
+    ``predict_canvas_frame``): backbone (``area``) + its post-processing (upsample, argmax:
+    ``reuse`` ``post``), i.e. :meth:`LatencyTables.predict_warp_frame`. Before the audit of
+    2026-12-18 (B-01) the full frame was the bare backbone (``LatencyTables.fullframe``) while
+    the methods paid their post-processing, 1.3-4.5 ms against them; ``price="backbone"``
+    reproduces that reading."""
+    if price not in ("same_parts", "backbone"):
+        raise ValueError(f"price must be same_parts or backbone, got {price!r}")
     import numpy as np
 
     from eval.tradeoff import FullFrameCurve, miou_of
@@ -432,7 +442,8 @@ def fullframe_ref(ff_dir: Path, model: str, split: str, tables, clip_ids: Sequen
         raise SystemExit(f"{path} has no clips {missing[:5]}")
     clips = d["confusion"][:, [col[c] for c in clip_ids]]
     scales = [float(s) for s in d["scales"]]
-    lat = [tables.fullframe(model, s) for s in scales]
+    lat = [tables.predict_warp_frame(model, s) if price == "same_parts" else tables.fullframe(model, s)
+           for s in scales]
     miou = [miou_of(c.sum(0)) for c in clips]
     return {"scales": scales, "miou": miou, "median_ms": [x["median_ms"] for x in lat],
             "p95_ms": [x["p95_ms"] for x in lat], "gflops": [x["gflops"] for x in lat], "clips": clips,

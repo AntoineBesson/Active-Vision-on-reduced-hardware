@@ -807,7 +807,7 @@ class CityscapesVPS(VideoSegDataset):
         keys = {f.key for c in self.clips for f in c.frames}
         reports = []
         for template in VPS_INFO_JSONS:
-            path = root / template.format(split=self.config.split)
+            path = root / template.format(split=self.config.directory or self.config.split)
             rep: Dict[str, Any] = {"file": path.name, "exists": path.is_file()}
             if not rep["exists"]:
                 reports.append(rep)
