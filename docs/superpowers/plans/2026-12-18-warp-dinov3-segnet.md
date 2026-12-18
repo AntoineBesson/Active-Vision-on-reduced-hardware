@@ -2,25 +2,38 @@
 
 > **For future sessions (human or agentic):** This document is the single source of truth for the next phase of `Active-Vision-on-reduced-hardware`. Read this before writing code or submitting cluster/Colab jobs. All prior Methods 1–6 results are frozen and must not be modified.
 
-**Date:** 2026-12-18  
-**Branch:** Create a new feature branch (e.g. `warp-dinov3-segnet`) off `main` (`6f27228`).  
-**Status:** Design & T4 hardware microbenchmark complete; implementation not yet started.
+**Date:** 2026-12-18 (revised after Opus review + independent verification)  
+**Branch:** `warp-dinov3-segnet` (currently cut from `main` at `6f27228`; **merge PR #15 into `main`, then merge/rebase `main` into this branch before Task 2**).  
+**Status:** Design & T4 hardware microbenchmark complete; plan revised and verified; implementation not yet started.
 
 ---
 
-## 1. Why We Are Pivoting Here (Context from Methods 1–6 & 2026-12-18 Audit)
+## 1. Why We Are Pivoting Here (Full Repo Context & 2026-12-18 Audit)
 
-1. **Frozen CNNs on a T4 hit a structural wall (verified clean, no sabotage):**
+1. **Frozen CNNs on a T4 hit a structural wall (Methods 1–6 verified clean, no sabotage):**
    - Methods 2–6 proved that a strictly frozen black-box wrapper around ultra-fast real-time CNNs (`PIDNet-S`, `BiSeNetV2`) cannot beat full-frame downscaling on 19-class mIoU on a T4 GPU, even at zero wrapper overhead.
-   - Root causes: (a) global average pooling (`PAPPM` / `CEBlock`) collapses on isolated crops and strong warps (`α > 0.25`); (b) full-frame `PIDNet-S s=0.75` is already `13.0 ms` e2e on T4, leaving almost no latency headroom; (c) Method 5 Phase 2's dynamic policies (`B`/`S`/`U`) were killed at Gate A solely by an unoptimized FP64-on-T4 `WarpStep` (`1.45 ms`).
-2. **Goal for this phase:**
-   - Move from a frozen black-box harness to a **trainable, single-pass, warp-native segmentation model** co-designed for a **Tesla T4** (`sm_75`), aiming for **maximum accuracy** (`80–83.5+ mIoU` on Cityscapes `val`) inside a real-time T4 budget (`~11–19 ms` e2e, faster than `PIDNet-S s=1.0` at `21.5 ms`), and strong **small/moving-object recall** (`results/objects/`).
+   - Root causes:
+     - (a) Global average pooling (`PAPPM` / `CEBlock`) collapses on isolated crops and strong warps (`α > 0.25`);
+     - (b) Full-frame `PIDNet-S` at `s = 0.75` is already `13.0 ms` e2e (unfused BN) on a T4, leaving almost no latency headroom;
+     - (c) In Method 5 Phase 2 (`results/method5/README.md`), Gate A stopped the per-frame policies (`B`, `S`, `U`) on cost (`1.45–1.7 ms`, mostly building float64 maps), **and** the static prior `P` continued through Stage B/C and failed on `val` (no finalist CI above `0`, with the warp's own in-sample gain only `+0.05` to `+0.8` pts). The lesson is that the frozen warp gain itself is small, not only that the per-frame step was slow.
+2. **Postponed draft branches (Methods 7–11 — do not treat Methods 1–6 as the entire history):**
+   - **PR #10** (`claude/project-thread-pbd01q`, draft): larger frozen models (`SegFormer` curve on T4) and **Method 10** (slow-branch reuse, renamed from Method 9 on 2026-11-24 per `results/method10/TRIES.md`; the only method to pass Gate 1 on `PIDNet-S`, with Phase 2 still open).
+   - **PR #13** (`claude/project-thread-7qe7zd`, draft): **Methods 7, 8, and 9** (guided upsampling, per-frame scale oracle, and Method 9 scale selector in `results/method9/`).
+   - **PR #14** (`claude/project-thread-9jstfg`, draft): **Method 11** (warp fine-tuning, passed Gate 0; also staged `~/avrh_data/cityscapes_train.zip` on the cluster).
+   - Methods 7–11 are **postponed** while we investigate a warp-native ViT hybrid (`WarpDINOv3SegNet`), not discarded.
+   - **PR #15** (`claude/project-thread-akonp4`, draft): fixes for the 2026-12-18 audit bugs (including `tradeoff.py` frontier handling, `oracle.py` void masking, symmetric full-frame pricing `fullframe_ref(price="same_parts")` in `scripts/method3.py` + `results/objects/README.md`, and the B-12 guard in `scripts/objects.py` refusing `val`'s default `panoptic_video` RGB IDs unless loaded with `annotation_subdir: panoptic_inst` and `id_rule: divisor`). Task 0 merges PR #15 rather than re-implementing it.
+3. **Goal for this phase:**
+   - Move from a frozen black-box harness to a **trainable, single-pass, warp-native segmentation model** co-designed for a **Tesla T4** (`sm_75`), aiming to test (i) whether **learned 1D warping + continuous scene-coordinate RoPE** beats a **latency-matched uniform control `U`** of the same backbone, and (ii) whether the resulting T4-native model pushes the project's **full-frame T4 curve envelope** (measured on official Cityscapes `val`, Cityscapes-VPS `val`, and `results/objects/` moving-object recall).
+   - **Realistic accuracy expectations:** LightlyTrain's `78.6 mIoU` for `dinov3/vits16-eomt` is measured at **`1024×1024` input** (`~4,096` tokens/window, `53.8 ms` on T4), not at `384×768` (`1,152` tokens) or `512×1024` (`2,048` tokens). Expect uniform **`U-512` to land around `~72–76 mIoU`** on official Cityscapes `val` before warping or distillation; reaching **`80+ mIoU`** at `< 20 ms` on a T4 is an **aspirational stretch** (literature `83–84` numbers come from ViT-L or full-resolution inputs), **not** a pass/fail floor.
+   - **Mandatory attribution rule:** Any write-up must **separate the two sources of gain** side by side:
+     1. **Backbone pretraining / architecture gain:** `U` vs. `PIDNet-S`, `BiSeNetV2`, and `D-FINE-seg` full-frame curves at equal T4 latency.
+     2. **Active-vision warp gain:** `W1` (static prior) and `W2` (learned warp) minus latency-matched `U`.
    - **Explicit non-goals for now:** Multi-pass sequential glimpses (cannot run in one pass) and `CanViT` (saved for a later research internship).
-3. **Measured T4 Roofline Proof (`notebooks/t4_arch_microbench_colab.ipynb`, run 2026-12-18, `QUICK=False`, `FUSE_BN=True`, 100% FP16 CUDA-graph capture):**
+4. **Measured T4 Roofline Proof (`notebooks/t4_arch_microbench_colab.ipynb`, run 2026-12-18, `QUICK=False`, `FUSE_BN=True`, 100% FP16 CUDA-graph capture):**
    - **Dense `3×3` conv beats FLOP-matched `MBConv 4×` by `3.0–3.2×` on T4:** at `128×256, C=64`, dense `3×3` (`2.42 GF`) took **`0.220 ms`** (`11.0 TFLOP/s`) vs. `MBConv 4×` (`2.30 GF`) at **`0.702 ms`** (`3.3 TFLOP/s`); at `C=128`, **`0.482 ms`** (`20.0 TFLOP/s`) vs. **`1.427 ms`** (`6.2 TFLOP/s`).
    - **`mem_efficient` SDPA is `7.0–10.6×` faster than `math` on Turing `sm_75`** (`flash=False, mem_efficient=True`): `N=512: 0.057 ms`, `N=1024: 0.121 ms`, `N=2048: 0.442 ms` (`D=384, 6h×64`).
    - **Warped `u1` (`F.grid_sample`) beats `u2` (separable lerp) by `2.75×`:** `1.19 ms` vs. `3.26 ms` (`-2.07 ms/frame`), because `u2` materializes two extra `79.7 MB` FP16 tensors.
-   - **Global Continuous-2D-RoPE ViT neck (`D=384, head_dim=64`) is remarkably fast on T4:** 6 layers take **`1.84 ms`** (`N=512`), **`3.34 ms`** (`N=1152`), and **`6.98 ms`** (`N=2048`); full end-to-end 6-layer hybrids ran in **`7.33–7.35 ms`** (`Hybrid-Small-384` / `Hybrid-Med-512`) and **`12.08 ms`** (`Hybrid-DenseTok-512`, `101.7` NN GFLOPs).
+   - **Global Continuous-2D-RoPE ViT neck (`D=384, head_dim=64`) is fast on T4:** 6 layers take **`1.84 ms`** (`N=512`), **`3.34 ms`** (`N=1152`), and **`6.98 ms`** (`N=2048`); full end-to-end 6-layer hybrids ran in **`7.33–7.35 ms`** (`Hybrid-Small-384` / `Hybrid-Med-512`) and **`12.08 ms`** (`Hybrid-DenseTok-512`, `101.7` NN GFLOPs).
 
 ---
 
@@ -32,9 +45,9 @@
 - **Specs:** `21.6M` params (`~86 MB` FP32 / `~43 MB` FP16), **`patch_size = 16`**, **`D = 384`**, **`6` heads (`head_dim = 64`)**, **`12` layers**, **`4` register tokens + `1` CLS token**, **standard GELU MLP FFN**, **native 2D RoPE**, pretrained on `LVD-1689M`.
 - **Why this exact backbone:**
   1. **Exact T4 hardware match:** `D=384, 6h×64` + GELU MLP matches our verified Suite C T4 sweet spot (`~6.7 ms` for 12 layers at `1,152` tokens / `384×768`; `~14.0 ms` at `2,048` tokens / `512×1024`). Picked over `ViT-S+/16` (`29M`, SwiGLU) because standard 2-linear MLP is faster on T4 than 3-linear SwiGLU.
-  2. **Native 2D RoPE pretrained on 1.69B images:** Every attention head already understands continuous 2D rotary positions. Replacing the uniform grid with unwarped scene coordinates `(x(u), y(u))` gives exact warp-geometry consistency from step 0 with zero random-init RoPE re-learning.
-  3. **Exact `patch_size = 16` divisibility:** Cleanly divides both `384×768` (`24×48 = 1,152` tokens) and `512×1024` (`32×64 = 2,048` tokens), aligning cleanly with stride-`4`/`8`/`16` FPN feature maps.
-  4. **Strong Cityscapes floor:** Even a plain single-scale `EoMT` head on `dinov3/vits16` reaches `78.6` mIoU on Cityscapes `val` without a high-res conv detail branch, warping, or distillation.
+  2. **Native 2D RoPE pretrained on 1.69B images:** Every attention head already uses 2D RoPE. **Coordinate caveat (`arXiv:2508.10104v1`):** DINOv3 places patches in a `[-1, 1]` box and globally rescales the box by `s ∈ [0.5, 2]` during pretraining — so global rescaling is in-distribution, while non-uniform anisotropic warped spacing is **not** (making ablation `W3` essential to verify whether scene-coordinate RoPE genuinely helps after fine-tuning). Before implementing `dinov3_rope.py`, inspect the exact per-axis normalization mode in the loaded DINOv3 implementation so `test_alpha_zero_matches_pretrained_dinov3` is exact.
+  3. **Exact `patch_size = 16` divisibility:** Cleanly divides `384×768` (`24×48`), `416×832` (`26×52`), `448×896` (`28×56`), `512×1024` (`32×64`), and `576×1152` (`36×72`), allowing one checkpoint to run across a smooth height curve and aligning cleanly with stride-`4`/`8`/`16` FPN features.
+  4. **Published reference point:** LightlyTrain reports `78.6 mIoU` on Cityscapes `val` for `dinov3/vits16-eomt` at **`1024×1024`** (`~4,096` tokens/window, `107` epochs, `53.8 ms` on T4 with `torch.compile` FP16). This serves as our high-resolution scaling anchor for Gate 1, not as a floor at `s = 0.375–0.5`.
 - **Access & Offline Slurm Setup (DINOv3 License — Gated on HF):**
   - User accepts Meta's DINOv3 license once on `https://huggingface.co/facebook/dinov3-vits16-pretrain-lvd1689m` (using `HF_TOKEN`).
   - Download weights **once** locally or on the login node to `~/avrh_data/dinov3_vits16_lvd1689m/` (and back up to Google Drive) so Slurm compute jobs load with `local_files_only=True` and never touch the network.
@@ -52,17 +65,17 @@ Single-pass, pure-FP16 (at inference), static-shape, 100% CUDA-graphable archite
 ```text
 Input frame (1, 3, 1024, 2048)
   │
-  ├─► [1] WarpFrontEnd1D (~1.4 ms on T4)
+  ├─► [1] WarpFrontEnd1D (~1.4 ms on T4; skipped at ~0 ms for W1 static prior & U uniform control)
   │     • avg_pool2d(8) -> (1, 3, 128, 256)
-  │     • 3-layer dense 3x3 CNN (3 -> 32 -> 64 -> 1) -> softplus saliency (64, 128)
-  │     • 1D marginals -> clip_axis_density_fp32 (lo=0.5, hi=1/scale, 12 rounds, zero FP64)
+  │     • 2x dense 3x3 + 1x1 conv (3 -> 32 -> 64 -> 1), LAST 1x1 LAYER ZERO-INITIALIZED (exact identity at step 0)
+  │     • softplus -> 1D marginals -> clip_axis_density_fp32 (d_min=0.5, d_max=1/scale, 12 rounds, zero FP64)
   │     • Separable antialiased FP16 r2 matmul: My @ frame @ Mx^T -> warped_rgb (1, 3, Hw, Ww)
   │     • Exact local log-scales (log_sy, log_sx) -> warped_5ch (1, 5, Hw, Ww)
-  │     • Exact unwarped token centers (x_tok, y_tok) in [-1, 1] for (Hw/16, Ww/16)
+  │     • Exact unwarped token centers (x_tok, y_tok) in DINOv3's exact [-1, 1] RoPE convention
   │     • Exact warped u1 grid_sample coords (gy, gx) in [-1, 1] for (1024, 2048)
   │
   ├─► [2a] Semantic Branch: Pretrained DINOv3 ViT-S/16 (~6.7 ms @ 384x768 | ~14.0 ms @ 512x1024)
-  │     • Untouched pretrained patch_embed(warped_rgb) -> (1, N, 384)  [zero shock at step 0!]
+  │     • Untouched pretrained patch_embed(warped_rgb) -> (1, N, 384)  [zero shock at step 0]
   │     • + zero-initialized Linear(2 -> 384) of pooled (log_sy, log_sx) per token
   │     • 12 pretrained blocks with Scene-Coordinate 2D RoPE evaluated at (x_tok, y_tok)
   │       (CLS + 4 register tokens keep identity RoPE; inv_freq stays strictly FP32)
@@ -70,24 +83,25 @@ Input frame (1, 3, 1024, 2048)
   │
   ├─► [2b] Parallel Spatial Detail Branch: Dense 3x3 Conv Stem (~0.6–1.1 ms)
   │     • Input: warped_5ch [RGB, log_sy, log_sx] (explicit local magnification for convs)
-  │     • DenseConvStage 5 -> 32 (s=2) -> 64 (s=2, depth=2)  => f4  (1, 64,  Hw/4, Ww/4)
-  │     • DenseConvStage 64 -> 128 (s=2, depth=2)           => f8  (1, 128, Hw/8, Ww/8)
+  │     • DenseConvStage 5 -> 32 (s=2)                    => f2  (1, 32,  Hw/2, Ww/2) [for optional 1/2-res head]
+  │     • DenseConvStage 32 -> 64 (s=2, depth=2)          => f4  (1, 64,  Hw/4, Ww/4)
+  │     • DenseConvStage 64 -> 128 (s=2, depth=2)         => f8  (1, 128, Hw/8, Ww/8)
   │
-  └─► [3] FPN Decoder + u1 Warped Unwarp (~2.0–2.5 ms)
-        • Project f4 (64->128), f8 (128->128), and DINOv3 multi-depth (3x384 -> 128)
-        • Fuse at 1/4 warped resolution (Hw/4, Ww/4) -> dense 3x3 (128->128) -> 1x1 (128->19)
-        • Unwarp logits via F.grid_sample (u1, align_corners=False) to (1, 19, 1024, 2048)
-        • argmax(dim=1) -> (1, 1024, 2048)
+  └─► [3] Decoder (benchmarked in Gate 0: FPN-1/4 vs FPN-1/2 vs EoMT-style query head) + u1 Warped Unwarp
+        • Default FPN-1/4: fuse f4 + f8 + DINOv3 taps at (Hw/4, Ww/4), dense 3x3 (128->128) -> 1x1 (128->19)
+        • FPN-1/2 option (for 384x768): fuse f2 (32->64) at (192x384) to avoid 10.7x upsample blur on poles/signs/riders
+        • EoMT option: plain ViT with learnable query tokens in the last blocks (no FPN) — timed in Gate 0
+        • Unwarp logits via F.grid_sample (u1, align_corners=False) to (1, 19, 1024, 2048) -> argmax(dim=1)
 ```
 
-### Two Target Operating Points (Estimated T4 FP16 CUDA-Graph E2E, `FUSE_BN=True`)
+### Target Operating Points (To Be Verified in Gate 0 Alongside BN-Fused Baselines)
 
-| Variant | Warped `Hw×Ww` | Tokens `N` (`1/16`) | Projected T4 E2E | vs. `PIDNet-S` T4 E2E | Role |
-| :--- | :---: | :---: | :---: | :---: | :--- |
-| **`WarpDINOv3-384`** | `384×768` (`s=0.375`) | `24×48 = 1,152` | **`~10.7–11.5 ms`** (`~90 FPS`) | Faster than `PIDNet-S s=0.75` (`13.0 ms`) | Primary speed/accuracy point |
-| **`WarpDINOv3-512`** | `512×1024` (`s=0.5`) | `32×64 = 2,048` | **`~19.0–20.0 ms`** (`~51 FPS`) | Faster than `PIDNet-S s=1.0` (`21.5 ms`) | Maximum accuracy point |
+| Variant | Warped `Hw×Ww` | Tokens `N` (`1/16`) | Projected T4 E2E (`FUSE_BN=True`) | Note on Baselines |
+| :--- | :---: | :---: | :---: | :--- |
+| **`WarpDINOv3-384`** | `384×768` (`s=0.375`) | `24×48 = 1,152` | `~10.7–11.5 ms` (`W1` ~`9.3–10.1 ms`) | Competes against `PIDNet-S`/`BiSeNetV2` `s=0.5–0.75` curves (BN-fused) + `D-FINE-seg-N` |
+| **`WarpDINOv3-512`** | `512×1024` (`s=0.5`) | `32×64 = 2,048` | `~19.0–20.0 ms` (`W1` ~`17.5–18.5 ms`) | Competes against `PIDNet-S`/`BiSeNetV2` `s=0.75–1.0` curves (BN-fused) + `D-FINE-seg-N/-S` |
 
-*(Optional ablation: dropping blocks `9–12` or using an 8-layer pruned neck cuts `WarpDINOv3-512` to `~14.5 ms` if needed.)*
+- **Note on video saliency (future follow-up):** A `128×256` RGB CNN has limited semantics; on Cityscapes-VPS video, feeding frame `t-1`'s own prediction (FOVEA-style, near-zero inference cost) is a natural follow-up after static Cityscapes fine is validated. On static images, `W1` (learned static horizon prior, `~0 ms` extra) is the cost-free reference that `W2` must beat despite its `~1.4 ms` front-end cost.
 
 ---
 
@@ -95,92 +109,126 @@ Input frame (1, 3, 1024, 2048)
 
 | Resource | Limit | Allocation in This Plan |
 | :--- | :--- | :--- |
-| **Slurm `3090` partition** | Max 2× RTX 3090 (`24 GB`, `sm_86`, BF16 + FlashAttn-2), `36 h` QoS | **All model training.** Prefer **1× 3090** per job (queues much faster than 2× 3090; `160` epochs on Cityscapes fine takes only `3–4 h` on 1× 3090). |
-| **Slurm `P100` partition** | Max 4× Tesla P100 (`16 GB`, `sm_60`, no Tensor Cores, no `mem_efficient` SDPA) | **Never use for ViT training** (`4–6×` slower than 3090). Use for parallel eval, Cityscapes-VPS scoring, `results/objects/` small-object recall, and teacher inference dumps. |
-| **Slurm shared home (`~`)** | **100 GB hard cap** | Cityscapes fine (`11.5 GB`) + DINOv3 weights (`0.1 GB`) + cached top-4 teacher logits on fine (`4.5 GB`) + active checkpoints (`~2 GB`) = **`~18–20 GB`**. Extract zips to node `/tmp` (`~845 GB` local scratch) per job as in `docs/cluster.md`. |
-| **Colab Pro** | **100 Compute Units** | **Do NOT train on Colab.** Spend **`~6–10 CU`** strictly for T4 CUDA-graph latency checks (Gate 0 + final 3-session timing). Keep ~90 CU free. |
-| **Google Drive** | **5 TB** | Cold archive for finished checkpoints, old `vps_train_all_chunk*.zip` (if Slurm disk gets tight), and optional Phase 2b `train_extra` JPEG-95 dataset (`~7 GB`). |
+| **Slurm `3090` partition** | Max 2× RTX 3090 (`24 GB`, `sm_86`, BF16 + FlashAttn-2), `36 h` QoS | **All model training.** Prefer **1× 3090** with **`≥ 8` CPU cores** per job (queues faster than 2× 3090). Budget **`6–8 h` per 18-city 160-epoch run** (~59.5k steps at `batch=8`, including `1024×2048` augs, 19-ch full-res loss, and `grid_sample` backward; `~5–7 h` on 15 dev-train cities). Full study with **2 seeds** (Tasks 4–6 = `16` runs): **`~90–126` 3090 GPU-hours** (+`18–24 h` if a 3rd seed is needed). |
+| **Slurm `P100` partition** | Max 4× Tesla P100 (`16 GB`, `sm_60`, no Tensor Cores, no `mem_efficient` SDPA) | **Never use for ViT training** (`4–6×` slower than 3090). Use for 5-scale official Cityscapes `val` baseline curves, VPS `val` eval, `results/objects/` moving-object recall, and teacher dumps. |
+| **Slurm shared home (`~`)** | **100 GB hard cap** *(existing `vps_train_all_chunk*.zip` + venv already use ~`25–35 GB`)* | **Incremental home disk:** reuse existing `~/avrh_data/cityscapes_train.zip` (`7.6 GB`, staged by PR #14) + add official `val` (`~1.5 GB`, skipping unused `test`) + DINOv3 weights (`0.1 GB`) + cached top-4 teacher logits on fine (`4.5 GB`) + active checkpoints (`~3 GB`) = **`~17 GB` incremental** (`~42–52 GB` total used). Inside every training job, **pre-decode the `2,975` PNGs once to raw arrays on node `/tmp`** (`~19 GB` RGB, `~25 GB` with `uint8` labels on `845 GB` local scratch) and delete on exit. |
+| **Colab Pro** | **100 Compute Units** | **Do NOT train on Colab.** Spend **`~8–12 CU`** strictly for T4 CUDA-graph latency sessions (Gate 0 + final 3-session timing with BN-fused baselines + `D-FINE-seg-N/-S`). Keep ~88 CU free. |
+| **Google Drive** | **5 TB** | Cold archive for finished checkpoints, old `vps_train_all_chunk*.zip`, and optional Phase 2b `train_extra` JPEG-95 dataset (`~7 GB`). |
 
 ---
 
-## 5. Mandatory Guardrails (Lessons from the 2026-12-18 Audit)
+## 5. Mandatory Guardrails (Audit Lessons + Review Fixes)
 
-Every session working on this plan **must** enforce these six rules:
+Every session working on this plan **must** enforce these seven rules:
 
 1. **Mask `ignore_index = 255` everywhere:** In segmentation loss, auxiliary losses, distillation KL loss, and any saliency/oracle computation. Never let the unscored Cityscapes ego-vehicle hood absorb warp magnification.
-2. **Zero FP64 in warp/model paths + preserve FP32 `inv_freq`:** Use `clip_axis_density_fp32` (fixed 12 rounds) and preserve `ContinuousRoPE2D` / DINOv3 RoPE frequencies in FP32 via `orig = ...` *before* `super()._apply(fn, recurse=recurse)`.
-3. **Antialiased `r2` filter & `u1` unwarp exactness:** Match `src/warp/grid.py:208,222-243` (`span = (edges[1:] - edges[:-1]).clamp(min=1.0)`, `+0.5` offset in `lo`/`hi`, `taps = floor(2/(scale*lo) + 1e-9) + 3`). Use `u1` (`F.grid_sample`, `align_corners=False`) for unwarp.
-4. **Warp warmup schedule (prevent collapse):** Freeze `WarpFrontEnd1D` at uniform (`α = 0`) for the first `10–15` epochs so the stem, RoPE adaptation, and FPN decoder stabilize; then unfreeze the warp front-end with `0.1×` LR and a mild density-smoothness / entropy regularizer.
-5. **Symmetric latency comparisons & clean timing:** Always compare BN-fused vs. BN-fused (or unfused vs. unfused), end-to-end vs. end-to-end, with `round_warmup >= 5` and `GpuTelemetry(interval_s=0.02)`. Never compare an end-to-end model against backbone-only `area` latencies.
-6. **Evaluation hygiene:** Do not tune hyperparameters on Cityscapes `val` (`500` imgs) or Cityscapes-VPS `val` (`300` frames). Hold out 3 of the 18 Cityscapes `train` cities (`~500` imgs, e.g. `zurich`, `weimar`, `tubingen` — deterministic city split) for HPO/early stopping, and evaluate final checkpoints once on official Cityscapes `val`, Cityscapes-VPS `val`, and `results/objects/` (small/moving-object recall).
+2. **Zero FP64 in warp/model paths + exact FP32 `inv_freq`:** Use `clip_axis_density_fp32` (fixed 12 rounds) and preserve RoPE `inv_freq` in FP32 by saving `orig = self.inv_freq` *before* `super()._apply(fn, recurse=recurse)`.
+3. **Antialiased `r2` filter & `u1` unwarp exactness:** Match `src/warp/grid.py:208,222-243` (`span = (edges[1:] - edges[:-1]).clamp(min=1.0)`, `+0.5` offset in pixel tap bounds `lo`/`hi`, `taps = floor(2/(scale * d_min) + 1e-9) + 3`). Use `u1` (`F.grid_sample`, `align_corners=False`) for unwarp.
+4. **Zero-init identity warp + smooth `α` ramp (no epoch-16 shock):** Zero-initialize the last `1×1` conv (weight & bias `0`) of `WarpFrontEnd1D.net` so the warp starts at exact identity (`dy = dx = 1`). Hold `α = 0` for only the first `5` epochs (random decoder warmup), then **ramp `α` linearly `0 → 1` over epochs `5–20`** with `0.1×` LR on the front-end and an anti-collapse smoothness/entropy regularizer (Jin et al., ICLR 2022).
+5. **Project standing rule (2026-11-19) — full-frame curves, BN-fused in the same session, latency-matched `U`:**
+   - Never judge against `s = 1.0` points alone or unfused `REPO_T4_REFS_MS`. Time `WarpDINOv3SegNet` (`U`, `W1`, `W2`), **BN-fused `PIDNet-S`** (5 scales), **BN-fused `BiSeNetV2`** (5 scales), and **`D-FINE-seg-N/-S`** (PyTorch FP16 CUDA graph) in the **same** Colab T4 sessions (`round_warmup >= 5`, `GpuTelemetry(interval_s=0.02)`).
+   - Price `W1` and `W2` against **`U` interpolated at their exact measured T4 latency** along `U`'s height curve (`384, 416, 448, 512, 576`), NOT at equal input resolution.
+6. **Strict `val` hygiene & final 18-city retrain:**
+   - Hold out 3 of the 18 Cityscapes `train` cities (`zurich`, `weimar`, `tubingen` — deterministic split) for Gate 1, HPO, distillation `λ_kd` selection, and ablations. **Do NOT read official Cityscapes `val` (`500` imgs) or VPS `val` (`300` frames) during tuning or Gate 1.**
+   - After locking all hyperparameters on the 15/3 split, **retrain final `U`, `W1`, and `W2` models on all 18 train cities** (fair parity with public `PIDNet-S`/`BiSeNetV2` weights) with **2 seeds** (add a 3rd seed if the 2-seed spread exceeds `0.4 mIoU`) before the single final evaluation on official `val` and VPS `val`.
+7. **Distillation teacher integrity:** Any distillation teacher (e.g., `Mask2Former-Swin-L`) must be verified **train-only** (not trained on Cityscapes `val`). Exclude `D-FINE-seg` as a teacher (non-commercial Cityscapes weights; train-only split unconfirmed) — treat it strictly as an external competitor. Apply the **exact same crop, scale, and horizontal flip** to cached `1/4`-res teacher logits as to each training image.
 
 ---
 
 ## 6. Task-by-Task Implementation Checklist
 
-### Task 0: Prerequisite Audit Fixes (Optional, Clean Isolated Commit)
-- [ ] Fix `src/eval/tradeoff.py` (`frontier=True` in `latency_saved_at_equal_miou`/`clip_bootstrap` and Pareto upper envelope in `miou_at`).
-- [ ] Fix `src/warp/oracle.py` (`ignore_index=255` masking option, default on for new runs while preserving backward-compatible flag if needed by old tests).
-- [ ] Fix `scripts/objects.py` to support symmetric `final_e2e` latency reference alongside `area`.
-- [ ] Add unit tests in `tests/test_tradeoff.py`, `tests/test_warp_oracle.py`, `tests/test_objects.py`; confirm `pytest -q` green. Do not overwrite committed Methods 1–6 result JSONs.
+### Task 0: Sync Audit Fixes (PR #15) & Complete Official `val` Full-Frame Curves
+- [ ] Merge **PR #15** (`Audit 2026-12-18: verify and fix the reported bugs`) into `main`, then merge/rebase `main` into `warp-dinov3-segnet`. Confirm `pytest -q` green.
+- [ ] Run a short P100 evaluation job producing the **5-scale official Cityscapes `val` (`500` imgs) full-frame curves** (`s ∈ {0.25, 0.375, 0.5, 0.75, 1.0}`) for `PIDNet-S` and `BiSeNetV2` (currently only `s = 1.0` exists on official `val`). Save to `results/warp_seg/baselines_cityscapes_val.json`.
 
-### Task 1: Data & Weight Staging on Slurm (`~12 GB` Disk)
-- [ ] Upload/stage official Cityscapes fine (`leftImg8bit_trainvaltest.zip` + `gtFine_trainvaltest.zip`, `~11.5 GB`) to `~/avrh_data/cityscapes_fine/` on Telecom Paris Slurm (extract to `/tmp` inside jobs).
-- [ ] Accept Meta's DINOv3 license on Hugging Face (`facebook/dinov3-vits16-pretrain-lvd1689m`), download weights once to `~/avrh_data/dinov3_vits16_lvd1689m/` (+ backup on Google Drive). Verify `timm`/`transformers` offline load in `~/avrh-venv` (add `timm` / `transformers` if not installed).
-- [ ] Write a deterministic 15-train / 3-dev city split JSON (`configs/cityscapes_train_dev_split.json`) for HPO without touching official `val`.
+### Task 1: Data, Weight Staging & `/tmp` Pre-Decoder on Slurm (`~9–10 GB` Incremental Disk)
+- [ ] Check if `~/avrh_data/cityscapes_train.zip` (`7.6 GB`, staged by PR #14) is already present on Telecom Paris Slurm; reuse it and stage only official Cityscapes `val` (`500` imgs + `gtFine` `val`, `~1.5 GB`) rather than duplicating the unused `test` split.
+- [ ] Accept Meta's DINOv3 license on HF (`facebook/dinov3-vits16-pretrain-lvd1689m`), download weights once to `~/avrh_data/dinov3_vits16_lvd1689m/` (+ Drive backup), and verify offline load (`local_files_only=True`) in `~/avrh-venv`.
+- [ ] Commit deterministic 15-train / 3-dev city split (`configs/cityscapes_train_dev_split.json`) and a fast `/tmp` PNG→raw-array staging script (`scripts/stage_cityscapes_tmp.py`, `~19 GB` RGB / `~25 GB` with labels on `845 GB` local scratch) so 3090 jobs don't bottleneck on 2 MP PNG decoding.
 
 ### Task 2: Model, Warp Front-End & Unit Tests (`src/warp_seg/`)
-- [ ] Create `src/warp_seg/frontend.py`: differentiable `WarpFrontEnd1D` (`r2` FP16/BF16/FP32-safe antialiased matmul, `u1` `F.grid_sample` unwarp, `alpha` override for `α=0` uniform mode, `lo_density=0.5`, `hi_density=1/scale`, 12 fixed clip rounds, smoothness/entropy regularizer).
-- [ ] Create `src/warp_seg/dinov3_rope.py`: wrapper around pretrained `DINOv3 ViT-S/16` injecting continuous unwarped `(x_tok, y_tok) ∈ [-1, 1]` into its native 2D RoPE (preserving CLS + 4 register tokens untouched and keeping `inv_freq` strictly FP32), adding zero-init `Linear(2 -> 384)` log-scale token embedding, and returning multi-depth features from blocks `{6, 9, 12}`.
-- [ ] Create `src/warp_seg/model.py`: `WarpDINOv3SegNet` (parallel dense `3×3` 5-ch stem + `DINOv3` semantic branch + `C=128` FPN decoder + `u1` unwarp + `fuse_all_conv_bn` helper + `SegmentationBackbone` adapter for compatibility with `src/eval/`).
-- [ ] Create `src/warp_seg/losses.py`: OHEM / focal / standard CrossEntropy (strictly ignoring `255`), warp regularizer (total variation + entropy on `dy`, `dx`), and Stage 2a top-k KL distillation loss (ignoring `255`).
+- [ ] Create `src/warp_seg/frontend.py`: differentiable `WarpFrontEnd1D` (zero-init last `1×1` conv, smooth `alpha ∈ [0, 1]` parameter, `d_min=0.5`, `d_max=1/scale`, 12 FP32 clip rounds, exact `r2` antialiased tent matmul, `u1` `F.grid_sample` unwarp, plus static-prior `W1` mode and `α=0` uniform `U` mode).
+- [ ] Create `src/warp_seg/dinov3_rope.py`: verify DINOv3's exact per-axis `[-1, 1]` RoPE coordinate normalization in the loaded checkpoint, inject continuous unwarped `(x_tok, y_tok)` (CLS + 4 registers untouched; `inv_freq` strictly FP32 via `orig` before `super()._apply()`), add zero-init `Linear(2 -> 384)` log-scale token embedding, and expose multi-depth taps `{6, 9, 12}` (plus optional EoMT query-token head for Gate 0).
+- [ ] Create `src/warp_seg/model.py`: `WarpDINOv3SegNet` supporting `head_type ∈ {"fpn4", "fpn2", "eomt"}`, `fuse_all_conv_bn`, and a `SegmentationBackbone` adapter (`src/models/interfaces.py`, compatible with `src/eval/`).
+- [ ] Create `src/warp_seg/losses.py`: CE / OHEM loss (ignoring `255`), anti-collapse warp smoothness + entropy regularizer, and Stage 2a top-4 KL distillation loss (`T = 2.0`, pre-registered default `λ_kd = 1.0`, ignoring `255`, synchronized spatial transforms).
 - [ ] Add `tests/test_warp_seg.py`:
-  1. `test_alpha_zero_matches_pretrained_dinov3`: at `α = 0` with zero-init scale proj, `DINOv3` branch output matches stock uniform `DINOv3 ViT-S/16` to `< 1e-5`.
-  2. `test_gradients_flow_to_warp_frontend`: backward pass from `1024×2048` loss produces non-zero, finite gradients on `WarpFrontEnd1D.net` weights (confirming differentiability through `r2`, RoPE coords, and `u1`).
-  3. `test_ignore_255_zero_grad`: changing labels on `255` pixels produces zero change in loss and warp gradients.
-  4. `test_cuda_graph_fp16_capture` (CUDA test): captures `WarpDINOv3SegNet` in FP16 CUDA graph with `FUSE_BN=True`, exact `(1, 1024, 2048)` output, zero NaNs.
+  1. `test_alpha_zero_matches_pretrained_dinov3`: at `α = 0` with zero-init scale proj, `DINOv3` branch output matches stock uniform `DINOv3 ViT-S/16` to `< 1e-5` (verifying RoPE per-axis convention).
+  2. `test_zero_init_frontend_is_identity`: freshly initialized `WarpFrontEnd1D` outputs `dy = dx = 1.0` to `< 1e-6`.
+  3. `test_gradients_flow_to_warp_frontend`: non-zero finite gradients reach `WarpFrontEnd1D.net` through `r2`, RoPE coords, and `u1`.
+  4. `test_ignore_255_zero_grad`: changing labels on `255` pixels leaves loss and warp gradients unchanged.
+  5. `test_cuda_graph_fp16_capture` (CUDA): captures `WarpDINOv3SegNet` (`fpn4`, `fpn2`, `eomt`) in FP16 CUDA graph with `FUSE_BN=True`, exact `(1, 1024, 2048)` output, zero NaNs.
 - [ ] Run `pytest -q`; commit.
 
-### Task 3: Gate 0 — Real T4 Latency Check BEFORE Training (`~1 CU` on Colab T4)
-- [ ] Add a minimal Colab timing notebook (or extend `notebooks/t4_arch_microbench_colab.ipynb`) timing the **actual `WarpDINOv3SegNet`** (`384×768` and `512×1024`, both `12`-layer and `8`-layer neck options, `FUSE_BN=True`) interleaved with **BN-fused `PIDNet-S`** and **BN-fused `BiSeNetV2`** in FP16 CUDA graphs.
-- [ ] **Gate 0 pass rule:** Confirm `WarpDINOv3-384 <= 13.0 ms` and `WarpDINOv3-512 <= 21.5 ms` on T4. If `512×1024` exceeds budget, adjust neck depth (e.g., 8–10 blocks) *before* spending 3090 hours training.
+### Task 3: Gate 0 — Real T4 Latency Check BEFORE Training (`~2 CU` on Colab T4)
+- [ ] Run **in one interleaved Colab T4 session** (`FUSE_BN=True`, FP16 CUDA graphs, `round_warmup=5`, `GpuTelemetry(0.02)`):
+  - `WarpDINOv3SegNet` (`U`, `W1`, `W2`) across `384×768` and `512×1024`, comparing `fpn4` vs. `fpn2` (`192×384` head at `s=0.375`) vs. `eomt` query head, and `12L` vs. `8–10L` neck;
+  - **`U` and `W1` height curves** at `{384, 416, 448, 512, 576}` (so `W2` has exact latency-matched interpolation points for both `U` and `W1`);
+  - **BN-fused `PIDNet-S`** (5 scales), **BN-fused `BiSeNetV2`** (5 scales), and **`D-FINE-seg-N` / `D-FINE-seg-S`** (PyTorch FP16 CUDA graph, same protocol).
+- [ ] **Gate 0 decision:** Pick the best decoder (`fpn4` / `fpn2` / `eomt`) and neck depth (`12L` vs. `8–10L`) so `WarpDINOv3-384` and `WarpDINOv3-512` sit cleanly below the BN-fused `PIDNet-S` `s=0.75` and `s=1.0` latencies before spending 3090 training hours.
 
-### Task 4: Training Harness & Uniform Baselines (`~6–8` 3090-hrs)
-- [ ] Implement `scripts/train_warp_seg.py` and `scripts/cluster/train_warp_seg.sh` (1× RTX 3090, BF16 AMP, `batch = 8`, AdamW `wd = 0.01`, cosine LR with 5-epoch warmup, backbone LR `1e-4` × layer-wise decay `0.85`, head/stem LR `1e-3`, random horizontal flip + color jitter + random scale `[0.75, 1.5]` + full-aspect `1024×2048` or `768×1536` crops — **note:** train on full-aspect / wide crops so the 1D warp sees realistic Cityscapes perspective!).
-- [ ] Run **Baseline U-384** (`α = 0`, uniform `384×768`, `160` epochs, ~`2.5–3 h` on 1× 3090).
-- [ ] Run **Baseline U-512** (`α = 0`, uniform `512×1024`, `160` epochs, ~`3.5–4 h` on 1× 3090).
-- [ ] Record Cityscapes `dev` (3 held-out train cities) and `val` mIoU + per-class IoU in `results/warp_seg/TRIES.md`.
-- [ ] **Gate 1 sanity check:** `Baseline U-512` should clear `~79–80+ mIoU` on Cityscapes `val` before moving to warp ablations (if lower, debug preprocessing/LR/augmentations first).
+### Task 4: Training Harness, Uniform Baseline `U` & Gate 1 on Dev Cities (`2` runs = `~10–14` 3090-hrs)
+- [ ] Implement `scripts/train_warp_seg.py` and `scripts/cluster/train_warp_seg.sh` (1× RTX 3090, `≥ 8` CPUs, `/tmp` pre-decoded arrays, BF16 AMP, `batch = 8`, `160` epochs, AdamW `wd = 0.01`, cosine LR with 5-epoch warmup, backbone LR `1e-4` × layer decay `0.85`, head/stem LR `1e-3`, full-aspect/wide crops so 1D warp sees realistic driving perspective).
+- [ ] Train **Uniform `U-384`** and **Uniform `U-512`** on the **15 train cities** (`~5–7 h` each on `1× 3090`).
+- [ ] **Gate 1 (measured on the 3 dev cities ONLY — do NOT read official `val`):** Evaluate the `U-512` checkpoint at heights `{384, 512, 768, 1024}` via RoPE. Pass rule: `1024`-height dev mIoU lands within a few points of published `DINOv3 ViT-S/16` full-res performance and scales smoothly across `{384, 512, 768, 1024}`. (If not, debug preprocessing/LR/augs on dev before moving to Task 5.)
 
-### Task 5: End-to-End Warp Training & Core Ablations (`~12–16` 3090-hrs)
-Run at the stronger operating point (start on `384×768` for fast iteration, then run winner on `512×1024`):
-- [ ] **Run W1 (Static Horizon Prior):** Fixed learned/scored horizon prior `P` + scene-coord RoPE + log-scale stem.
-- [ ] **Run W2 (Learned `WarpFrontEnd1D` — Full Model):** Freeze warp (`α = 0`) for epochs `1–15`, unfreeze epochs `16–160` (`0.1×` LR + smoothness reg).
-- [ ] **Run W3 (Geometry-Awareness Ablation — Core Hypothesis Test):** Identical to W2, *without* scene-coord RoPE (uniform RoPE) and *without* log-scale channels — directly proves whether warp-geometry awareness drives accuracy gains at strong warps (`lo=0.5, hi=1/scale`).
-- [ ] **Run W4 (Small-Object Loss Variant):** W2 with OHEM / rare-class weighting; evaluate all W1–W4 + U baselines on:
-  1. Cityscapes `val` (`500` imgs, 19-class mIoU + small-class mean IoU on `{pole, tlight, tsign, person, rider, moto, bike}`);
-  2. Cityscapes-VPS `val` (`300` frames);
-  3. `results/objects/` tiny+small moving-object recall (on P100s).
+### Task 5: Warp Ablations (15/3 Dev Split) + Multi-Seed Final Retrain (All 18 Cities) (`10` runs = `~56–76` 3090-hrs)
+1. **Ablations on 15/3 dev split (1 seed each, `4` runs = `~20–28 h`, fast iteration at chosen operating point):**
+   - [ ] **W1 (Static Horizon Prior):** Learned/scored static prior `P` (`~0 ms` extra) + scene-coord RoPE + log-scale stem.
+   - [ ] **W2 (Learned `WarpFrontEnd1D`):** Zero-init identity front-end, `α = 0` epochs `1–5`, linear ramp `0 → 1` epochs `5–20`, `0.1×` LR + smoothness/entropy regularizer.
+   - [ ] **W3 (Geometry-Awareness Ablation):** Identical to `W2`, with uniform RoPE and no log-scale channels — directly tests whether warp-geometry awareness helps on the 15/3 dev split.
+   - [ ] **W4 (Small-Object Loss):** `W2` with OHEM / rare-class weighting.
+2. **Final 2-seed training on ALL 18 Cityscapes train cities (`6` runs = `~36–48 h`; add 3rd seed = `+18–24 h` if 2-seed spread `> 0.4 mIoU`):**
+   - [ ] Lock all hyperparameters (including Stage 2a `λ_kd` if tuned on dev) before touching `val`.
+   - [ ] Train **2 seeds** each of **`U`** (evaluated across height curve `{384, 416, 448, 512, 576}`), **`W1`** (evaluated across `{384, 416, 448, 512, 576}`), and the best learned warp (**`W2`/`W4`**).
+   - [ ] Evaluate final checkpoints **once** on:
+     - (a) Official Cityscapes `val` (`500` single imgs: 19-class mIoU + small-class mean IoU `{5, 6, 7, 11, 12, 17, 18}` + 95% **image** bootstrap CI);
+     - (b) Cityscapes-VPS `val` (`300` frames: 95% **clip** bootstrap CI);
+     - (c) `results/objects/` tiny+small moving-object recall on P100s — **explicitly passing `annotation_subdir: panoptic_inst` and `id_rule: divisor`** for VPS `val` per PR #15 guard B-12.
 
-### Task 6: Stage 2a — Cached Teacher Distillation on Fine (`~4–8` 3090-hrs, `+4.5 GB` Disk)
-- [ ] Pick one frozen high-accuracy teacher (`Mask2Former-Swin-L`, `83.3 mIoU`, or `D-FINE-seg-X`, `84.8 mIoU` — whichever loads cleanest with MIT/Apache weights).
-- [ ] Run teacher **once** over `2,975` Cityscapes `train` images (`~5 min` on 1× 3090), saving `1/4`-res (`256×512`) top-4 class indices (`uint8`) + top-4 logits (`float16`) → `~4.5 GB` total on Slurm.
-- [ ] Train `W2-Distill` (`384×768` and `512×1024`) with `CE + λ_kd · KL(T=2.0)` (masked on `ignore_index=255`). Target: `+1.0` to `+2.0 mIoU` gain at zero inference latency cost.
+### Task 6: Stage 2a — Train-Only Cached Teacher Distillation (`4` runs = `~24–32` 3090-hrs, `+4.5 GB` Disk)
+- [ ] Verify the `Mask2Former-Swin-L` Cityscapes checkpoint (`83.3 mIoU`) was trained on **Cityscapes `train` only** (not `train+val`). *(Do NOT use `D-FINE-seg` as a teacher.)*
+- [ ] Run teacher once over all `2,975` train images (`~5 min` on 1× 3090), saving `1/4`-res (`256×512`) top-4 class indices (`uint8`) + top-4 logits (`float16`) → `~4.5 GB`.
+- [ ] Using pre-registered `λ_kd = 1.0`, `T = 2.0` (or value locked on the 15/3 dev split *before* Task 5's `val` read), train **2 seeds** each of **`W2-Distill`** and **`U-Distill`** (control) on all 18 train cities with **exact synchronized crop/scale/flip** applied to image, GT mask, and cached teacher logits (`CE + λ_kd · KL(T=2.0)`, masked on `255`).
 
-### Task 7: Final 3-Session T4 Proof & Write-Up (`~5 CU` on Colab T4)
-- [ ] Run 3 fresh Colab T4 sessions timing the final `WarpDINOv3-384` and `WarpDINOv3-512` checkpoints (`FUSE_BN=True`) interleaved with **BN-fused** `PIDNet-S` and `BiSeNetV2` across scales `{0.25, 0.375, 0.5, 0.75, 1.0}`.
-- [ ] Compute Pareto deltas + clip bootstrap CIs (`frontier=True`) on Cityscapes `val`, VPS `val`, and `results/objects/`.
-- [ ] Archive checkpoints to Google Drive (`5 TB`); commit results summary to `results/warp_seg/README.md` and `results/warp_seg/TRIES.md`.
-- [ ] **Optional Phase 2b Stretch (only if Stage 2a succeeds and time permits):** Convert Cityscapes `train_extra` (`20k` images) to JPEG-95 (`~7 GB`) on Colab/Drive, archive old `vps_train_all_chunk*.zip` from Slurm to Drive to free `21 GB`, cache `1/8`-res top-4 teacher logits (`~12 GB`), and run one `2× 3090` (`~15–20 h`) distillation run to push toward `83–84+ mIoU`.
+### Task 7: Final 3-Session T4 Proof & Write-Up (`~6 CU` on Colab T4)
+- [ ] Run 3 fresh Colab T4 sessions timing final BN-fused `WarpDINOv3SegNet` (`U` height curve, `W1` height curve, `W2`, `W2-Distill`) interleaved with BN-fused `PIDNet-S` (5 scales), BN-fused `BiSeNetV2` (5 scales), and `D-FINE-seg-N/-S`.
+- [ ] Compute Pareto deltas + 95% image bootstrap CIs (official `val`) / clip bootstrap CIs (VPS `val`, `frontier=True`) + multi-seed mean ± std across Cityscapes `val`, VPS `val`, and `results/objects/`.
+- [ ] Report **pretraining gain** (`U` vs. baseline curves) and **active-vision warp gain** (`W1`/`W2` vs. latency-matched `U`) separately in `results/warp_seg/README.md` and `results/warp_seg/TRIES.md`. Archive checkpoints to Google Drive (`5 TB`).
+- [ ] **Optional Phase 2b Stretch (only if Stage 2a clears Criterion 1):** Convert Cityscapes `train_extra` (`20k` imgs) to JPEG-95 (`~7 GB`) on Colab/Drive, archive old `vps_train_all_chunk*.zip` from Slurm to Drive (`+21 GB` free), cache `1/8`-res (`128×256`) top-4 teacher logits (`~7.9 GB`), and run `2× 3090` (`~20–28 h`).
 
 ---
 
-## 7. Quick Reference for Future Sessions
+## 7. Prior Work & Novelty Statement
 
-- **Existing T4 microbenchmark notebook:** `notebooks/t4_arch_microbench_colab.ipynb`
+**What is new here:** Combining a **learned differentiable 1D separable warp** with **continuous scene-coordinate 2D RoPE** inside a pretrained ViT (`DINOv3`) and a T4-native dense `3×3` detail branch, for real-time single-pass dense segmentation priced end-to-end on a T4 with camera-corrected moving-object recall.
+
+| Prior Work | What It Does | Overlap & Difference |
+| :--- | :--- | :--- |
+| [Learning to Zoom and Unzoom (LZU)](https://arxiv.org/abs/2303.15390) (CVPR 2023) | Saliency warp + trained segmenter + unzoomed features on Cityscapes | Closest prior work (already in `docs/research/RELATED.md`); uses CNNs without scene-coordinate RoPE and focuses on `64–256 px` inputs rather than T4 real-time full-frame curves. |
+| [Learning to Downsample](https://arxiv.org/abs/2109.11071) (Jin et al., ICLR 2022) | Learned non-uniform downsampling trained jointly with segmenter + anti-collapse regularizer | Direct precedent for our `W2` front-end and Guardrail 4 regularizer. |
+| Marin et al. (ICCV 2019) | Content-adaptive downsampling near semantic boundaries on Cityscapes | Boundary-driven saliency precedent (already in `docs/research/RELATED.md`). |
+| [FishRoPE](https://arxiv.org/html/2604.10391) (2026) | 2D RoPE at angular coordinates of fisheye patches (frozen DINOv2 + LoRA) | Same geometric idea as scene-coordinate RoPE, applied to a fixed lens distortion rather than a dynamic content-adaptive warp. |
+| [FOVI](https://arxiv.org/pdf/2602.03766) (2026) | Foveated sensor feeding DINOv3 via kNN patches | Foveated DINOv3, but classification only (no dense segmentation or T4 latency curve). |
+| [EoMT](https://github.com/tue-mps/eomt) (CVPR 2025) | Plain ViT with mask-query tokens in final blocks, no FPN | Published `78.6 mIoU` (`1024×1024`) `DINOv3 ViT-S/16` reference; timed as an alternative decoder head in Gate 0. |
+| [D-FINE-seg](https://pypi.org/project/dfine-seg/) (preprint 2026) | Real-time DETR-style segmenter (`78.0–84.8 mIoU` on Cityscapes `val`) | Strong modern full-frame competitor timed in Gate 0 / Task 7 under identical PyTorch T4 CUDA-graph rules (excluded as teacher due to non-commercial weights). |
+
+---
+
+## 8. Pre-Registered Success Criteria
+
+1. **Criterion 1 — Active-Vision Warp Gain (Self-Pareto, Latency-Matched, Multi-Seed):**
+   - Across `2` seeds (or `3` if 2-seed spread `> 0.4 mIoU`) trained on all 18 Cityscapes train cities, `W2` (or `W1`) beats **`U` interpolated at equal measured T4 latency** on official Cityscapes `val` by **`≥ +1.0 mIoU`** (mean across seeds `≥ +1.0`, every seed's 95% image bootstrap CI strictly `> 0`), **OR** gains **`≥ +2.0 pts`** on `results/objects/` tiny+small moving-object recall on VPS `val` (95% clip bootstrap CI strictly `> 0`) with `≥ -0.3 mIoU` overall change.
+   - To justify its `~1.4 ms` front-end, `W2` must also beat **`W1` interpolated at equal measured T4 latency** (equivalently `Δ(W2 vs U@lat_W2) > Δ(W1 vs U@lat_W1)`).
+   - **Geometry-awareness check (15/3 dev split):** `W2` must beat geometry-blind `W3` (uniform RoPE, no log-scale channels) on the 15/3 dev split to confirm scene-coordinate RoPE + log-scale conditioning contribute to the gain.
+2. **Criterion 2 — Project Standing Rule (Global T4 Full-Frame Envelope):**
+   - The final model sits **`≥ +1.0 mIoU`** (95% image bootstrap CI on official `val` / clip bootstrap CI on VPS `val`, both strictly `> 0`) above **every** in-repo baseline's **BN-fused full-frame curve** (`PIDNet-S` and `BiSeNetV2`, all 5 scales) at equal measured T4 latency in the same 3-session Colab benchmark.
+   - Also report exact delta vs. external competitor **`D-FINE-seg-N` / `-S`** (transparently noting Objects365+COCO pretraining & non-commercial Cityscapes weights) so any global frontier claim is honest and defensible.
+
+---
+
+## 9. Quick Reference for Future Sessions
+
+- **T4 microbenchmark notebook:** `notebooks/t4_arch_microbench_colab.ipynb`
 - **Cluster SSH / Slurm rules:** `docs/cluster.md`
 - **Canonical warp math reference:** `src/warp/grid.py` (`filter_taps`, `_axis_filter`, `axis_matrix`, `unwarp_logits`)
-- **Evaluation & object recall harness:** `src/eval/metrics.py`, `src/eval/tradeoff.py`, `src/eval/objects.py`, `scripts/objects.py`
-- **Success criteria:**
-  1. **Self-Pareto (same architecture):** Learned warp + scene-coord RoPE (`W2`) beats uniform `U` of the same backbone at equal resolution/latency (especially on small classes & moving-object recall), and beats the geometry-blind ablation (`W3`).
-  2. **Global T4 Frontier:** `WarpDINOv3-384` (`~11 ms`) and/or `WarpDINOv3-512` (`~19 ms`) beat `PIDNet-S` (`78.8` @ `21.5 ms`) and `BiSeNetV2` (`75.0` @ `33.3 ms`) on Cityscapes `val` mIoU at lower measured T4 latency.
+- **Backbone interface & evaluation harness:** `src/models/interfaces.py`, `src/eval/metrics.py`, `src/eval/tradeoff.py`, `src/eval/objects.py`, `scripts/objects.py`
