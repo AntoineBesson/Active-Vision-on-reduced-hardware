@@ -122,10 +122,15 @@ def fuse(labels: torch.Tensor, conf: torch.Tensor, c_labels: torch.Tensor,
 
 def warp_memory(labels: torch.Tensor, conf: torch.Tensor, H: torch.Tensor,
                 ctx: Optional[Tuple[torch.Tensor, torch.Tensor]] = None) -> Tuple[torch.Tensor, torch.Tensor]:
-    """The memory warped by H and, in 3b (``ctx`` = (labels, conf)), fused with the context."""
+    """The memory warped by H and, in 3b (``ctx`` = (labels, conf)), fused with the context.
+
+    Pixels with no source in the previous frame get confidence 0, so the context wins there
+    (audit 2026-12-18, B-10: the border was replicated with its old confidence; Method 4's canvas
+    already did this)."""
     h, w = labels.shape
     labels = warp(labels[None, None].float(), H, "nearest")[0][0, 0].round().long()
-    conf = warp(conf[None, None].float(), H, "nearest", frame_size=(h, w))[0][0, 0].round().to(torch.uint8)
+    warped, valid = warp(conf[None, None].float(), H, "nearest", frame_size=(h, w))
+    conf = torch.where(valid, warped[0, 0].round().to(torch.uint8), torch.zeros_like(conf))
     return (labels, conf) if ctx is None else fuse(labels, conf, *ctx)
 
 

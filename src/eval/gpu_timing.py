@@ -188,8 +188,14 @@ def interleaved_benchmark(
     iters_per_round: int = 40,
     warmup: int = 20,
     telemetry: Optional[GpuTelemetry] = None,
+    round_warmup: int = 3,
 ) -> Dict[str, Dict[str, Any]]:
-    """Time every configuration in interleaved rounds; see the module docstring."""
+    """Time every configuration in interleaved rounds; see the module docstring.
+
+    ``round_warmup``: untimed calls of a configuration right before each of its timed blocks, so
+    that a cheap configuration timed after a heavy, power-capped one does not pay the clock's
+    recovery (audit 2026-12-18, B-07: without it PIDNet-S at scale 0.25 had a higher p95 than at
+    0.375 in every final session). 0 reproduces the sessions before that date."""
     names = list(configs)
     with torch.no_grad():
         for name in names:  # warm everything first (cuDNN autotuning, allocator)
@@ -203,7 +209,7 @@ def interleaved_benchmark(
         for _ in range(max(1, rounds)):
             for name in names:
                 t0 = time.monotonic()
-                e, h = time_frames(configs[name], iters_per_round)
+                e, h = time_frames(configs[name], iters_per_round, warmup=round_warmup)
                 windows[name].append((t0, time.monotonic()))
                 ev[name] += e
                 host[name] += h

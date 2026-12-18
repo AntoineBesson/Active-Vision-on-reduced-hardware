@@ -136,9 +136,10 @@ def cmd_bound(args: argparse.Namespace) -> int:
             clip_id = dataset.clip_id(i)
             frames = int(sum(bool(v) for v in dataset.labeled_mask(i)))
             out = bound_clip(dataset, i, backbone, cfgs, device, allow_any_frame_size=args.fixture, cell=args.cell,
-                             batch=args.batch, resize_refs=True, resample=args.resample, d_max=args.d_max)
+                             batch=args.batch, resize_refs=True, resample=args.resample, d_max=args.d_max,
+                             scored_only=not args.unscored_oracle)
             base = {"split": args.split, "model": model, "clip_id": clip_id, "resample": args.resample,
-                    "frames": frames}
+                    "frames": frames, "oracle": "all_pixels" if args.unscored_oracle else "scored"}
             if args.d_max is not None:
                 base["d_max"] = args.d_max
             rows = [{**base, "name": c.name(), "config": asdict(c), "conf": out[c.name()].tolist()} for c in cfgs]
@@ -398,7 +399,8 @@ def cmd_score(args: argparse.Namespace) -> int:
         short = [n for n, c in clips_of.items() if c != clip_ids]
         if short:
             raise SystemExit(f"{path}: configs {short[:3]} lack clips: merge again from complete chunks")
-        ref = fullframe_ref(Path(args.fullframe), model, args.split, tables, sorted(clip_ids))
+        ref = fullframe_ref(Path(args.fullframe), model, args.split, tables, sorted(clip_ids),
+                           price="backbone")  # its same-parts reading is judges_same_parts
         e2e = e2e_curves(args.e2e, model, ref)
         same = same_parts_curve(ref, tables, model)
         n_frames = sum(frames.values())
@@ -1155,7 +1157,7 @@ def cmd_score2(args: argparse.Namespace) -> int:
                     raise SystemExit(f"{path.name} was run with the {'/'.join(sorted(priors))} prior, not "
                                      f"{args.prior}: pass --prior")
                 clips = sorted(clips)
-                ref = fullframe_ref(Path(args.fullframe), model, args.split, tables, clips)
+                ref = fullframe_ref(Path(args.fullframe), model, args.split, tables, clips, price="backbone")
                 e2e = e2e_curves(args.e2e, model, ref)
                 if e2e is None:
                     raise SystemExit(f"no latency_floor final session in {args.e2e} covers {model}'s scales")
@@ -1353,7 +1355,8 @@ def cmd_report(args: argparse.Namespace) -> int:
         clip_ids = sorted(set().union(*lines.values())) if lines else []
         if expected is not None and set(clip_ids) != expected:
             complete = False
-        ref = refs[model] = fullframe_ref(Path(args.fullframe), model, args.split, tables, clip_ids)
+        ref = refs[model] = fullframe_ref(Path(args.fullframe), model, args.split, tables, clip_ids,
+                                              price="backbone")
         e2e = None
         if provisional:
             e2e = e2e_curves(args.e2e, model, ref)
@@ -1467,6 +1470,9 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         sp.add_argument("--tag", default=None, help="Output file tag (default: from --chunk / --clip-ids).")
         sp.add_argument("--out-dir", default=None, help="Folder of the jsonl files (default experiments/method5/<split>).")
         sp.add_argument("--fixture", action="store_true", help="Synthetic fixture + dummy backbone (smoke test).")
+        sp.add_argument("--unscored-oracle", action="store_true",
+                        help="Oracle saliency over every pixel, the ego-vehicle hood included (reproduces the runs "
+                             "before the 2026-12-18 audit fix B-02; default: scored pixels only).")
         sp.add_argument("--device", default="auto")
 
     b = sub.add_parser("bound", help="Every configuration of the grid on the labelled frames, per clip (resumable).")

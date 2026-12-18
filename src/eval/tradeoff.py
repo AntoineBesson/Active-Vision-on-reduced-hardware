@@ -42,10 +42,23 @@ class FullFrameCurve:
         self.latency = np.asarray(latency_ms, dtype=np.float64)[order]
         self.miou = np.asarray(miou, dtype=np.float64)[order]
 
+    def frontier(self):
+        """(latency, mIoU) of the upper frontier: a scale no better than a cheaper one is dropped
+        (a plateau or a dip, such as BiSeNetV2's scale 1 below its scale 0.75, or a p95 timing
+        that puts a smaller scale after a larger one)."""
+        lat, m = self.latency, self.miou
+        keep = np.concatenate([[True], m[1:] > np.maximum.accumulate(m)[:-1]])
+        return lat[keep], m[keep]
+
     def miou_at(self, latency_ms: float) -> float:
+        """The best full frame affordable at ``latency_ms``: the upper frontier interpolated, flat
+        after its last point up to the slowest measured scale; NaN outside the measured latencies.
+        Same value as plain interpolation on a rising curve. Before the audit of 2026-12-18 (B-04)
+        this interpolated through every point, dips included, which could only flatter a method."""
         if not self.latency[0] <= latency_ms <= self.latency[-1]:
             return float("nan")
-        return float(np.interp(latency_ms, self.latency, self.miou))
+        lat, m = self.frontier()
+        return float(np.interp(latency_ms, lat, m))  # np.interp is flat after the last point
 
     def latency_at(self, miou: float, frontier: bool = False) -> float:
         """The curve's latency at ``miou``; NaN outside it, or where mIoU does not rise with latency.
@@ -54,10 +67,7 @@ class FullFrameCurve:
         no better than a cheaper one is dropped first (a plateau or a dip at the top of the
         curve), and the rest, which rises strictly, is interpolated. Same value as the default
         on a rising curve; NaN only below the cheapest scale's mIoU or above the best one."""
-        lat, m = self.latency, self.miou
-        if frontier:
-            keep = np.concatenate([[True], m[1:] > np.maximum.accumulate(m)[:-1]])
-            lat, m = lat[keep], m[keep]
+        lat, m = self.frontier() if frontier else (self.latency, self.miou)
         if not np.all(np.diff(m) > 0) or not m[0] <= miou <= m[-1]:
             return float("nan")
         return float(np.interp(miou, m, lat))
@@ -67,8 +77,12 @@ def delta_miou_at_equal_latency(miou: float, latency_ms: float, curve: FullFrame
     return miou - curve.miou_at(latency_ms)
 
 
-def latency_saved_at_equal_miou(miou: float, latency_ms: float, curve: FullFrameCurve) -> float:
-    return curve.latency_at(miou) - latency_ms
+def latency_saved_at_equal_miou(miou: float, latency_ms: float, curve: FullFrameCurve,
+                                frontier: bool = True) -> float:
+    """``frontier`` (default since the audit of 2026-12-18, B-04): read the cheapest full frame
+    that reaches ``miou``. False (the runs before) is NaN as soon as the curve dips anywhere, which
+    dropped 8-27 % of Method 2's bootstrap resamples and conditioned the interval on the dip."""
+    return curve.latency_at(miou, frontier=frontier) - latency_ms
 
 
 def clip_bootstrap(config_clips: np.ndarray, ff_clips: np.ndarray, ff_latency_ms: Sequence[float],

@@ -308,7 +308,8 @@ def replay_many(cache: ClipCache, cfgs: Sequence[MotionReuseConfig], device, ret
         falls = [k / grid.num_cells > c.tau for c in cfgs]
         if not all(falls):
             labels = warp(labels[:, None].float(), H, "nearest")[0][:, 0].round().to(torch.uint8)
-            conf = warp(conf[:, None].float(), H, "nearest", frame_size=hw)[0][:, 0].round().to(torch.uint8)
+            warped, valid = warp(conf[:, None].float(), H, "nearest", frame_size=hw)
+            conf = torch.where(valid, warped[:, 0].round().to(torch.uint8), torch.zeros_like(conf))  # B-10
             for scale, ii in by_ctx_t.items():
                 labels[ii], conf[ii] = fuse(labels[ii], conf[ii], t_of(_key("ctx", scale), t),
                                             t_of(_key("ctx_conf", scale), t))

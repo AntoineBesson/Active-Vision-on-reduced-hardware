@@ -120,8 +120,8 @@ ledger [results/method6/TRIES.md](results/method6/TRIES.md).
 5. **Method 5: a single pass on a non-uniformly resampled frame** (no crops,
    no second pass). Its oracle feasibility bound passes narrowly on train,
    see above and [results/method5](results/method5/README.md). Phase 2 (a
-   warp a real policy can compute, within a budget of 0.16 to 0.58 ms) waits
-   for a decision. Not started: the same readings on an embedded card, where
+   warp a real policy can compute, within a budget of 0.16 to 0.58 ms) ran
+   and closed negative on 2026-11-17. Not started: the same readings on an embedded card, where
    only the latency tables change.
 6. **Method 6: a local 2-D warp, oracle bound: negative (2026-11-20).** No
    2-D configuration beats the separable warp of Method 5; not built
@@ -136,7 +136,7 @@ ledger [results/method6/TRIES.md](results/method6/TRIES.md).
 # 1. Environment (Windows: .venv\Scripts\activate)
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev,torch]"   # CUDA wheels: add --index-url https://download.pytorch.org/whl/cu126
-pytest                          # 131 tests, synthetic data, seconds
+pytest                          # ~540 tests, synthetic data, seconds
 
 # 2. Data (once, ~45 GB on disk, details in "Getting the real Cityscapes-VPS data")
 pip install remotezip requests

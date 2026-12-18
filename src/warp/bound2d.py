@@ -23,7 +23,7 @@ import torch
 
 from eval.harness import frame_to_tensor
 from reuse.method import FRAME
-from reuse.replay import NUM_CLASSES, _confusion_t
+from reuse.replay import IGNORE, NUM_CLASSES, _confusion_t
 
 from .bound import _Frame, _out_size, resize_ref_name, warped_passes
 from .grid import make_grid
@@ -94,9 +94,13 @@ def local_passes(model: torch.nn.Module, frame: torch.Tensor, maps: Sequence[Map
 
 def bound_clip2d(dataset, index: int, model: torch.nn.Module, cfgs: Sequence[LocalConfig], device,
                  allow_any_frame_size: bool = False, cell: int = SAL_CELL, batch: int = 1,
-                 resize_refs: bool = True) -> Tuple[Dict[str, np.ndarray], Dict[str, Dict[str, float]]]:
+                 resize_refs: bool = True,
+                 scored_only: bool = True) -> Tuple[Dict[str, np.ndarray], Dict[str, Dict[str, float]]]:
     """(name -> (19, 19) int64 confusion summed over the clip's labelled frames, name -> the
-    distortion figures summed over those frames, for the local configurations)."""
+    distortion figures summed over those frames, for the local configurations).
+
+    ``scored_only`` (audit 2026-12-18, B-02): the oracle saliency ignores the unscored pixels
+    (the ego-vehicle hood); False reproduces the runs made before that date."""
     names = [c.name() for c in cfgs]
     if len(set(names)) != len(names):
         raise ValueError("bound_clip2d: a configuration is given twice")
@@ -118,11 +122,11 @@ def bound_clip2d(dataset, index: int, model: torch.nn.Module, cfgs: Sequence[Loc
             size = tuple(now.shape[-2:])
             if not allow_any_frame_size and size != FRAME:
                 raise ValueError(f"frame is {size[0]}x{size[1]}; the T4 latency tables are for {FRAME[0]}x{FRAME[1]}")
-            fr = _Frame(model, now, cell)
             label = torch.from_numpy(np.asarray(dataset.load_label(index, t), dtype=np.int64)).to(device)
             if tuple(label.shape) != size:
                 raise ValueError(f"clip {dataset.clip_id(index)} frame {t}: label {tuple(label.shape)} and frame "
                                  f"{size} differ")
+            fr = _Frame(model, now, cell, (label != IGNORE) if scored_only else None)
             gh, gw = size[0] // cell, size[1] // cell
             for scale, group in by_scale.items():
                 if resize_refs:

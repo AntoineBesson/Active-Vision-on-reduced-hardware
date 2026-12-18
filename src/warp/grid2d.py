@@ -135,8 +135,15 @@ def displacement(saliency: torch.Tensor, alpha: float, kernel: float) -> torch.T
 
 
 def corner_jacobians(ctrl: torch.Tensor) -> torch.Tensor:
-    """(4, gh, gw, 2, 2) Jacobian dx/du (normalised) of the bilinear map at the four corners of
-    every control cell; [..., r, c] = d x_r / d u_c with r, c in (x, y)."""
+    """(4, gh, gw, 2, 2) Jacobian dx/du of the bilinear map at the four corners of every control
+    cell, in physical (pixel) units; [..., r, c] = d x_r / d u_c with r, c in (x, y).
+
+    The map lives on [0, 1]^2, but the frame is not square: the control cells are square in
+    pixels, so the frame's aspect W / H is gw / gh. With D = diag(W, H) the physical Jacobian is
+    D J_norm D^-1: the diagonal and the determinant are unchanged, d x / d u_y is multiplied by
+    W / H and d y / d u_x by H / W. Singular values (the clip, the anisotropy) are only meaningful
+    on the physical one (audit 2026-12-18, B-03: the runs before used J_norm, which doubled or
+    halved the shear terms on a 2:1 frame)."""
     gh, gw = ctrl.shape[1] - 1, ctrl.shape[2] - 1
     ex = (ctrl[:, :, 1:] - ctrl[:, :, :-1]) * gw  # (2, gh + 1, gw): d/du_x along each row of corners
     ey = (ctrl[:, 1:, :] - ctrl[:, :-1, :]) * gh  # (2, gh, gw + 1): d/du_y along each column
@@ -145,7 +152,11 @@ def corner_jacobians(ctrl: torch.Tensor) -> torch.Tensor:
         jx = ex[:, top:top + gh, :]  # the horizontal edge on the corner's row
         jy = ey[:, :, left:left + gw]  # the vertical edge on the corner's column
         out.append(torch.stack([jx, jy], dim=-1).permute(1, 2, 0, 3))  # (gh, gw, 2 rows, 2 cols)
-    return torch.stack(out)
+    j = torch.stack(out)
+    aspect = gw / gh  # W / H of the frame: the cells are square in pixels
+    j[..., 0, 1] = j[..., 0, 1] * aspect
+    j[..., 1, 0] = j[..., 1, 0] / aspect
+    return j
 
 
 def singular_values(j: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:

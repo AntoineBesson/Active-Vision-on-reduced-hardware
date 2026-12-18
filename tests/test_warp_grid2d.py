@@ -69,7 +69,24 @@ def test_corner_jacobians_of_an_affine_map():
     ident = identity_map(4, 8).ctrl
     ctrl = torch.einsum("rc,chw->rhw", a, ident)
     j = corner_jacobians(ctrl)
-    assert j.shape == (4, 4, 8, 2, 2) and torch.allclose(j, a.expand_as(j))
+    # physical units on the 1:2 grid (W / H = 8 / 4): dx/du_y x 2, dy/du_x / 2, diagonal unchanged
+    phys = torch.tensor([[1.2, 0.2], [-0.025, 0.8]], dtype=torch.float64)
+    assert j.shape == (4, 4, 8, 2, 2) and torch.allclose(j, phys.expand_as(j))
+
+
+def test_corner_jacobians_are_physical_so_a_pixel_rotation_is_isotropic():
+    """Audit B-03: a rotation by 30 degrees in pixels (normalised x = X / W, y = Y / H on a 2:1
+    grid) has both singular values 1; in normalised units it would look anisotropic."""
+    import math
+
+    th = math.radians(30)
+    rot = torch.tensor([[math.cos(th), -math.sin(th)], [math.sin(th), math.cos(th)]], dtype=torch.float64)
+    d = torch.diag(torch.tensor([8.0, 4.0], dtype=torch.float64))  # (W, H) in cells
+    a_norm = torch.linalg.inv(d) @ rot @ d
+    ctrl = torch.einsum("rc,chw->rhw", a_norm, identity_map(4, 8).ctrl.double())
+    smax, smin, det = singular_values(corner_jacobians(ctrl))
+    assert torch.allclose(smax, torch.ones_like(smax)) and torch.allclose(smin, torch.ones_like(smin))
+    assert torch.allclose(det, torch.ones_like(det))
 
 
 def test_a_salient_block_is_magnified_locally_not_along_its_row_and_column():

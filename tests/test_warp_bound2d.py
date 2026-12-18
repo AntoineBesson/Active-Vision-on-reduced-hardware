@@ -72,8 +72,9 @@ def test_bound_equals_one_local_pass_per_config(vps, oracle_backbone):
             label = torch.from_numpy(np.asarray(vps.load_label(2, int(t)), dtype=np.int64))
             teach = full_pass(oracle_backbone, now, 1.0, (4, 8))[0]
             unif = full_pass(oracle_backbone, now, 0.5, (4, 8))[0]
-            maps = [make_map2d(saliency("E", teach, unif, 1, CELL), 0.5, 0.5, 1.5),
-                    make_map2d(saliency("S", teach, None, 0, CELL), 0.25, 0.5, 3)]
+            valid = label != 255  # the oracle reads the scored pixels only (audit B-02)
+            maps = [make_map2d(saliency("E", teach, unif, 1, CELL, valid=valid), 0.5, 0.5, 1.5),
+                    make_map2d(saliency("S", teach, None, 0, CELL, valid=valid), 0.25, 0.5, 3)]
             for c, m in zip(cfgs, maps):
                 expected[c.name()] += _confusion_t(label, local_passes(oracle_backbone, now, [m], 0.5)[0]).numpy()
     for c in cfgs:

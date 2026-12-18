@@ -6,8 +6,10 @@ It passed gate B on train, but on val no finalist's 95 % interval at equal
 latency is above 0. A fixed warp gains up to +0.8 points at the same input
 scale, but a full frame given the same time does as well. See
 [Phase 2, stage C](#phase-2-stage-c-the-finalists-once-on-val). Not tested:
-a cheaper per-frame saliency, a free 2-D warp, a backbone trained on warped
-frames.
+a cheaper per-frame saliency, a backbone trained on warped frames (Method 11).
+The free 2-D warp was tested as Method 6 (2026-11-20, negative). The oracle E saliency
+of phase 1 and of Method 6 counted the never-scored ego-vehicle hood (audit 2026-12-18, B-02,
+fixed in `warp.oracle.saliency(valid=...)`).
 
 ## Phase 1: feasibility bound — passes, narrowly
 
@@ -268,8 +270,8 @@ What else the grid shows:
 
 - **The weakest warp wins.** Best at α 0.25: +1.25 / +1.80 (PIDNet-S /
   BiSeNetV2); at α 0.5: +0.00 / +0.04; at α 0.75: −0.09 / −0.54. The optimum
-  may lie below the grid; the post hoc α 0.1 / 0.15 extension (not run) would
-  tell.
+  may lie below the grid; the post hoc α 0.1 / 0.15 extension (reported below)
+  tells.
 - **Most of the grid loses.** Only 2 (PIDNet-S) and 4 (BiSeNetV2) of the 72
   now configurations clear +1.0. The mean now configuration is 0.4 to 4.2
   points below the full frame at its scale.

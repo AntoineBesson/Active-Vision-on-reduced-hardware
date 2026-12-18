@@ -146,6 +146,19 @@ Full-frame curve on the same clips (mIoU, T4 median):
 - BiSeNetV2's curve is flat between scales 0.75 and 1 on these clips, so its
   −0.85 is a distance to a plateau.
 
+### Caveats added by the audit of 2026-12-18
+
+- **Latency tables mix sessions at different clocks (B-08):** as in Method 3, the tables merge
+  the fast `t4` sessions with the slower `m3` sessions (about 1.05× median, up to 1.07×).
+- **Primary judge priced the full frame without its post-processing (B-01):** the canvas paid
+  eager FP32 post-processing while the full frame was the bare backbone; the secondary
+  `judges_e2e` reading was symmetric. `fullframe_ref` now prices both with the same parts.
+- **Variant N is the scale-1 teacher oracle**, not Method 2's ground-truth oracle (72.51 vs 75.37
+  on bisenetv2 s0.5 g384 replace k8).
+- **Fusion:** the canvas uses replace fusion with ties going to the context (`c_conf >= conf`),
+  not Method 2's mean fusion; with max-probability saturating at 255 the low-resolution
+  context wins many ties (R-03). Even with zero overhead the verdict stays below +1.0.
+
 ## Files
 
 - Code: `src/canvas/replay.py`, `scripts/method4.py`,

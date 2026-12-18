@@ -912,7 +912,8 @@ def test_the_zero_cost_interval_is_the_interval_at_equal_latency_of_a_finalist_p
 
     rng = np.random.default_rng(3)
     conf = rng.integers(0, 50, size=(12, 4, 4))
-    ff = rng.integers(0, 50, size=(3, 12, 4, 4))
+    # a curve that rises in every resample (the frontier reading equals the plain one there)
+    ff = rng.integers(0, 50, size=(3, 12, 4, 4)) + np.arange(3)[:, None, None, None] * 300 * np.eye(4, dtype=np.int64)
     lat = [2.0, 4.0, 9.0]
     for j in range(3):
         at_price = clip_bootstrap(conf, ff, lat, lat[j], n=60, seed=0)["delta_miou"]

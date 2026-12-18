@@ -103,7 +103,10 @@ class LatencyTables:
         raise _missing(part, match)
 
     def fullframe(self, model: str, scale: float) -> Dict[str, float]:
-        """The full frame resized by ``scale`` (the area table's frame entries)."""
+        """The full frame resized by ``scale`` (the area table's frame entries): the backbone ALONE,
+        without the upsampling and argmax. Compare it only with a method priced the same way; a
+        method that pays its post-processing (Methods 3, 4) is read against
+        :meth:`predict_warp_frame` (backbone + post), see the audit of 2026-12-18 (B-01)."""
         r = self._find("area", model=model, kind="frame", scale=scale)
         return {"median_ms": r["median_ms"], "p95_ms": r["p95_ms"], "gflops": r["gflops"]}
 
