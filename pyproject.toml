@@ -34,6 +34,8 @@ viz = ["matplotlib>=3.4"]
 torch = ["torch", "torchvision"]
 # Method 3's motion cue (homography with ORB + RANSAC); Colab ships it already.
 reuse = ["opencv-python-headless"]
+# WarpDINOv3SegNet (src/warp_seg): DINOv3 ViT-S/16 through timm (DINOv3 RoPE needs timm >= 1.0.20).
+warpseg = ["timm>=1.0.20"]
 # Dev / test tooling.
 dev = ["pytest>=7.0", "matplotlib>=3.4"]
 
