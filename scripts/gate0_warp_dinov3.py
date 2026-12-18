@@ -269,7 +269,7 @@ def build_case(spec: Dict[str, Any], frame: torch.Tensor, use_graph: bool) -> Tu
 
 
 def run_chunk(part: str, quick: bool, fused_default: bool, use_graph: bool, telemetry, cfg,
-              memory_fraction: float = 0.6) -> Dict[str, Any]:
+              memory_fraction: float = 0.6, max_graphs: int = 6) -> Dict[str, Any]:
     """Capture and time one part. Each CUDA graph keeps a private memory pool, so, as in
     ``scripts/latency_floor.py`` (``time_part``), captured graphs are timed as soon as the
     reserved memory passes ``memory_fraction`` of the GPU, then released, and the next
@@ -306,8 +306,14 @@ def run_chunk(part: str, quick: bool, fused_default: bool, use_graph: bool, tele
             add(specs[i], specs[i]["name"])
             i += 1
             n_cases += 1
-            if use_graph and torch.cuda.memory_reserved() > memory_fraction * total:
+            if use_graph and (torch.cuda.memory_reserved() > memory_fraction * total or len(configs) >= max_graphs):
                 break
+        # replay every callable once, in order, named: if a replay crashes, the log says which
+        for name in names:
+            print(f"  replay check {name}", flush=True)
+            with torch.no_grad():
+                configs[name]()
+            torch.cuda.synchronize()
         t0 = time.time()
         timed = _interleaved(configs, cfg["rounds"], cfg["iters"], cfg["warmup"], telemetry, cfg["round_warmup"])
         for name, t in timed.items():
@@ -399,6 +405,8 @@ def main(argv: Optional[List[str]] = None) -> None:
     p.add_argument("--no-fuse", action="store_true", help="time without folding BatchNorm (all models)")
     p.add_argument("--eager", action="store_true", help="no CUDA graphs")
     p.add_argument("--strict-t4", action="store_true", help="refuse to run on anything but a Tesla T4")
+    p.add_argument("--max-graphs", type=int, default=6, help="CUDA graphs alive at once (anchors included)")
+    p.add_argument("--telemetry-interval", type=float, default=0.1, help="NVML sampling period (s)")
     p.add_argument("--report", nargs="*", help="print the Gate 0 table from these gate0_*.json files and exit")
     p.add_argument("--dry-run", action="store_true", help="build every case on the CPU and check its output; no timing")
     args = p.parse_args(argv)
@@ -436,11 +444,13 @@ def main(argv: Optional[List[str]] = None) -> None:
         "cuda_graph": not args.eager, "protocol": cfg, "frame": list(FRAME), "chunks": [],
     }
     path = out_dir / f"gate0_{args.session}.json"
-    with GpuTelemetry(interval_s=0.02) as tel:
+    result["telemetry_interval_s"] = args.telemetry_interval
+    with GpuTelemetry(interval_s=args.telemetry_interval) as tel:
         for part in parts:
             print(f"== {part}", flush=True)
             try:
-                result["chunks"].append(run_chunk(part, args.quick, not args.no_fuse, not args.eager, tel, cfg))
+                result["chunks"].append(run_chunk(part, args.quick, not args.no_fuse, not args.eager, tel, cfg,
+                                                  max_graphs=args.max_graphs))
             except Exception as e:
                 traceback.print_exc()
                 result["chunks"].append({"part": part, "cases": {}, "error": f"{type(e).__name__}: {e}"})
