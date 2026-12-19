@@ -1,0 +1,304 @@
+"""Training and dev evaluation of WarpDINOv3SegNet (plan Task 4; guardrails 1, 5, 6).
+
+One recipe for every variant: AdamW (wd 0.01, none on norms/biases/gammas/tokens), backbone LR
+``1e-4`` with layer decay ``0.85`` from the top block down, stem/decoder/new layers ``1e-3``,
+linear warm-up over 5 epochs then cosine to 0, BF16 autocast, batch 8, gradient clip 1.0.
+Cross-entropy (255 ignored) on the logits brought back to the full frame (unwarped for W), so
+every variant is trained on the same frame-space loss. Multi-height runs draw the warped height
+per batch from ``heights`` (guardrail 5) with a seeded schedule, so a resumed run repeats it.
+
+Resumable per epoch (``ckpt_last.pt``); a job cut by the time limit is submitted again unchanged.
+Only ``U`` and ``W1`` are trainable here; ``W2`` (alpha ramp, regulariser, per-sample density)
+comes with Task 5.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import random
+import time
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+
+import numpy as np
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+from .data import IGNORE, augment_batch
+from .frontend import unwarp_logits
+
+__all__ = ["TrainConfig", "param_groups", "lr_factor", "height_for_step", "frame_logits", "run_training",
+           "evaluate", "gate1", "CITYSCAPES_CLASSES", "HEIGHTS"]
+
+HEIGHTS = (384, 416, 448, 512, 576)
+CITYSCAPES_CLASSES = ("road", "sidewalk", "building", "wall", "fence", "pole", "traffic light", "traffic sign",
+                      "vegetation", "terrain", "sky", "person", "rider", "car", "truck", "bus", "train",
+                      "motorcycle", "bicycle")
+
+
+@dataclass
+class TrainConfig:
+    name: str
+    mode: str = "U"
+    head: str = "fpn4"
+    depth: int = 12
+    heights: Sequence[int] = HEIGHTS  # one entry = single-height run
+    frame_hw: Tuple[int, int] = (1024, 2048)
+    epochs: int = 160
+    batch: int = 8
+    lr_backbone: float = 1e-4
+    lr_head: float = 1e-3
+    layer_decay: float = 0.85
+    weight_decay: float = 0.01
+    warmup_epochs: float = 5.0
+    grad_clip: float = 1.0
+    zoom: Tuple[float, float] = (0.5, 1.5)
+    flip: bool = True
+    jitter: float = 0.25
+    bf16: bool = True
+    seed: int = 0
+    pretrained: bool = True
+    eval_every: int = 20  # epochs; dev mIoU at eval_height for monitoring (not a gate read)
+    eval_height: int = 512
+    max_steps: Optional[int] = None  # smoke tests
+    notes: Dict[str, str] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if self.mode not in ("U", "W1"):
+            raise ValueError(f"mode {self.mode!r}: only U and W1 train in Task 4 (W2 comes with Task 5)")
+        self.heights = [int(h) for h in self.heights]
+        if any(h % 16 for h in self.heights):
+            raise ValueError(f"heights {self.heights} must be multiples of 16")
+        self.frame_hw = tuple(int(v) for v in self.frame_hw)
+        self.zoom = tuple(float(v) for v in self.zoom)
+
+
+def warp_hw(height: int, frame_hw: Tuple[int, int]) -> Tuple[int, int]:
+    """The frame's aspect at ``height`` (1:2 for Cityscapes), width rounded to a multiple of 16."""
+    w = int(round(height * frame_hw[1] / frame_hw[0] / 16)) * 16
+    return int(height), w
+
+
+def param_groups(model: nn.Module, cfg: TrainConfig) -> List[Dict[str, Any]]:
+    """AdamW groups: pretrained ViT parts at ``lr_backbone * decay**(depth - i)`` (patch embedding and
+    prefix tokens one step below block 0), everything else (stem, decoder, zero-init scale
+    projection, warp front end) at ``lr_head``. No weight decay on 1-D tensors and tokens."""
+    depth = model.vit.depth
+    groups: Dict[Tuple[float, float], List[nn.Parameter]] = {}
+    names: Dict[Tuple[float, float], List[str]] = {}
+    for n, p in model.named_parameters():
+        if not p.requires_grad:
+            continue
+        if n.startswith("vit.vit."):
+            sub = n[len("vit.vit."):]
+            if sub.startswith("blocks."):
+                layer = int(sub.split(".")[1]) + 1
+            elif sub.startswith("norm") or sub.startswith("fc_norm") or sub.startswith("head"):
+                layer = depth
+            else:  # patch_embed, cls_token, reg_token, pos/rope params
+                layer = 0
+            lr = cfg.lr_backbone * cfg.layer_decay ** (depth - layer)
+        else:
+            lr = cfg.lr_head
+        no_wd = p.ndim <= 1 or n.endswith("_token") or ".gamma" in n
+        key = (lr, 0.0 if no_wd else cfg.weight_decay)
+        groups.setdefault(key, []).append(p)
+        names.setdefault(key, []).append(n)
+    return [{"params": ps, "lr": k[0], "base_lr": k[0], "weight_decay": k[1], "names": names[k]}
+            for k, ps in sorted(groups.items(), key=lambda kv: kv[0])]
+
+
+def lr_factor(step: int, total: int, warmup: int) -> float:
+    """Linear warm-up from 0 over ``warmup`` steps, then cosine to 0 at ``total``."""
+    if warmup > 0 and step < warmup:
+        return (step + 1) / warmup
+    t = (step - warmup) / max(1, total - warmup)
+    return 0.5 * (1 + math.cos(math.pi * min(1.0, t)))
+
+
+def height_for_step(heights: Sequence[int], seed: int, step: int) -> int:
+    """Seeded per-step height: the same run, resumed or not, sees the same heights."""
+    if len(heights) == 1:
+        return int(heights[0])
+    return int(heights[random.Random(seed * 1_000_003 + step).randrange(len(heights))])
+
+
+def frame_logits(model: nn.Module, frame: torch.Tensor) -> torch.Tensor:
+    """(B, C, H, W) logits on the frame grid: bilinear upsample for U, ``u1`` unwarp for W."""
+    logits, w = model.logits(frame)
+    if w.grid is None:
+        return F.interpolate(logits, size=frame.shape[-2:], mode="bilinear", align_corners=False)
+    return unwarp_logits(logits, w.grid)
+
+
+def _save_atomic(obj: Any, path: Path) -> None:
+    tmp = path.with_suffix(".tmp")
+    torch.save(obj, tmp)
+    tmp.replace(path)
+
+
+@torch.no_grad()
+def evaluate(model: nn.Module, dataset, heights: Sequence[int], device: str, frame_hw: Tuple[int, int],
+             bf16: bool = True, workers: int = 4, limit: Optional[int] = None,
+             log: Callable[[str], None] = print) -> Dict[str, Any]:
+    """Dataset-level mIoU (in %) on ``dataset`` at each warped height; the model's height is restored."""
+    from eval.metrics import ConfusionMatrix
+
+    was_training, hw0 = model.training, tuple(model.warp_hw)
+    model.eval()
+    use_bf16 = bf16 and str(device).startswith("cuda")
+    out: Dict[str, Any] = {}
+    loader = torch.utils.data.DataLoader(dataset, batch_size=1, shuffle=False, num_workers=workers)
+    for h in heights:
+        model.set_warp_hw(warp_hw(h, frame_hw))
+        cm = ConfusionMatrix(len(CITYSCAPES_CLASSES), IGNORE, CITYSCAPES_CLASSES)
+        t0 = time.time()
+        for i, (img, lab) in enumerate(loader):
+            if limit is not None and i >= limit:
+                break
+            x = img.to(device, non_blocking=True).float().div_(255)
+            if tuple(x.shape[-2:]) != tuple(frame_hw):
+                raise ValueError(f"frame {tuple(x.shape[-2:])} != model frame {frame_hw}")
+            with torch.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
+                pred = model(x)
+            cm.update(pred[0].cpu().numpy(), lab[0].numpy())
+        m = cm.compute()
+        out[str(h)] = {"miou": 100 * m["miou"],
+                       "per_class_iou": {k: 100 * v for k, v in m["per_class_iou"].items()},
+                       "frames": m["num_frames"], "seconds": round(time.time() - t0, 1)}
+        log(f"  dev @{h}: mIoU {out[str(h)]['miou']:.2f} ({m['num_frames']} frames)")
+    model.set_warp_hw(hw0)
+    model.train(was_training)
+    return out
+
+
+def run_training(cfg: TrainConfig, model: nn.Module, train_set, dev_set, out_dir: Path, device: str,
+                 workers: int = 8, log: Callable[[str], None] = print) -> Dict[str, Any]:
+    """Train ``model`` on ``train_set``; writes ``run.json``, ``log.jsonl``, ``ckpt_last.pt`` (each
+    epoch), ``dev_monitor.jsonl`` (every ``eval_every`` epochs) and ``weights.pt`` at the end."""
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    run_json = out_dir / "run.json"
+    conf = json.loads(json.dumps(asdict(cfg)))
+    if run_json.exists():
+        old = json.loads(run_json.read_text())["config"]
+        strip = lambda d: {k: v for k, v in d.items() if k not in ("max_steps", "notes")}  # noqa: E731
+        if strip(old) != strip(conf):
+            raise SystemExit(f"{out_dir} holds another run ({old.get('name')}): use another folder")
+    run_json.write_text(json.dumps({"config": conf, "train_cities": getattr(train_set, "cities", None),
+                                    "dev_cities": getattr(dev_set, "cities", None),
+                                    "n_train": len(train_set), "n_dev": len(dev_set)}, indent=1))
+    if (out_dir / "weights.pt").exists():
+        log(f"[train_warp_seg] {cfg.name}: already finished")
+        return {"done": True}
+
+    torch.manual_seed(cfg.seed)
+    np.random.seed(cfg.seed)
+    model = model.to(device)
+    model.set_warp_hw(warp_hw(cfg.heights[0], cfg.frame_hw))
+    groups = param_groups(model, cfg)
+    opt = torch.optim.AdamW([{k: v for k, v in g.items() if k != "names"} for g in groups], betas=(0.9, 0.999))
+    use_bf16 = cfg.bf16 and str(device).startswith("cuda")
+    per_epoch = len(train_set) // cfg.batch
+    if per_epoch < 1:
+        raise SystemExit(f"{len(train_set)} samples cannot fill a batch of {cfg.batch}")
+    total = per_epoch * cfg.epochs
+    warmup = int(round(cfg.warmup_epochs * per_epoch))
+    start_epoch = 0
+    ckpt = out_dir / "ckpt_last.pt"
+    if ckpt.exists():
+        state = torch.load(ckpt, map_location=device, weights_only=False)
+        model.load_state_dict(state["model"])
+        opt.load_state_dict(state["opt"])
+        start_epoch = int(state["epoch"])
+        log(f"[train_warp_seg] {cfg.name}: resuming after epoch {start_epoch}")
+    step = start_epoch * per_epoch
+    gen = torch.Generator().manual_seed(cfg.seed + 1)
+    t_start = time.time()
+    with open(out_dir / "log.jsonl", "a", encoding="utf-8") as logf:
+        for epoch in range(start_epoch, cfg.epochs):
+            gen.manual_seed(cfg.seed * 7919 + epoch)
+            loader = torch.utils.data.DataLoader(
+                train_set, batch_size=cfg.batch, shuffle=True, drop_last=True, num_workers=workers,
+                generator=torch.Generator().manual_seed(cfg.seed * 1000 + epoch),
+                pin_memory=str(device).startswith("cuda"), persistent_workers=False,
+                prefetch_factor=4 if workers > 0 else None)
+            model.train()
+            t_ep, wait, loss_sum, n = time.time(), 0.0, torch.zeros((), device=device), 0
+            t_data = time.time()
+            for i, (img, lab) in enumerate(loader):
+                if i >= per_epoch:
+                    break
+                wait += time.time() - t_data
+                h = height_for_step(cfg.heights, cfg.seed, step)
+                model.set_warp_hw(warp_hw(h, cfg.frame_hw))
+                f = lr_factor(step, total, warmup)
+                for g in opt.param_groups:
+                    g["lr"] = g["base_lr"] * f
+                img, lab = img.to(device, non_blocking=True), lab.to(device, non_blocking=True)
+                x, y = augment_batch(img, lab, gen, cfg.zoom, cfg.flip, cfg.jitter)
+                if tuple(x.shape[-2:]) != cfg.frame_hw:
+                    raise ValueError(f"frames are {tuple(x.shape[-2:])}, the model expects {cfg.frame_hw}")
+                with torch.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
+                    logits = frame_logits(model, x)
+                loss = F.cross_entropy(logits.float(), y, ignore_index=IGNORE)
+                opt.zero_grad(set_to_none=True)
+                loss.backward()
+                gn = torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.grad_clip)
+                opt.step()
+                loss_sum = loss_sum + loss.detach()  # stays on the GPU: no sync per step
+                n += 1
+                step += 1
+                if step % 50 == 0 or (cfg.max_steps is not None and step >= cfg.max_steps):
+                    if not torch.isfinite(loss_sum):
+                        raise FloatingPointError(f"non-finite loss by step {step} (height {h})")
+                    rec = {"step": step, "epoch": epoch, "loss": float(loss.detach()), "grad_norm": float(gn), "height": h,
+                           "lr_head": cfg.lr_head * f, "data_wait_s": round(wait, 2),
+                           "elapsed_s": round(time.time() - t_start, 1)}
+                    if str(device).startswith("cuda"):
+                        rec["max_mem_gib"] = round(torch.cuda.max_memory_allocated() / 2**30, 2)
+                    logf.write(json.dumps(rec) + "\n")
+                    logf.flush()
+                if cfg.max_steps is not None and step >= cfg.max_steps:
+                    break
+                t_data = time.time()
+            ep_s = time.time() - t_ep
+            log(f"[train_warp_seg] {cfg.name} epoch {epoch + 1}/{cfg.epochs}: loss {float(loss_sum) / max(n, 1):.4f}, "
+                f"{ep_s:.0f} s ({wait:.0f} s waiting for data)")
+            _save_atomic({"model": model.state_dict(), "opt": opt.state_dict(), "epoch": epoch + 1,
+                          "step": step}, ckpt)
+            stop = cfg.max_steps is not None and step >= cfg.max_steps
+            if cfg.eval_every and ((epoch + 1) % cfg.eval_every == 0) and not stop:
+                mon = evaluate(model, dev_set, [cfg.eval_height], device, cfg.frame_hw, cfg.bf16,
+                               workers=min(workers, 4), log=log)
+                with open(out_dir / "dev_monitor.jsonl", "a", encoding="utf-8") as mf:
+                    mf.write(json.dumps({"epoch": epoch + 1, "step": step, **mon}) + "\n")
+            if stop:
+                break
+    model.set_warp_hw(warp_hw(cfg.heights[0], cfg.frame_hw))
+    _save_atomic({"state_dict": model.state_dict(), "config": conf, "steps": step}, out_dir / "weights.pt")
+    log(f"[train_warp_seg] {cfg.name}: done, {step} steps, {(time.time() - t_start) / 3600:.2f} h")
+    return {"done": True, "steps": step}
+
+
+def gate1(multi: Dict[str, Any], single: Dict[str, Any], threshold: float = 70.0, curve: Sequence[int] = HEIGHTS,
+          read_height: int = 512, max_drop: float = 0.3, max_gap: float = 1.0) -> Dict[str, Any]:
+    """Plan Task 4's pre-registered Gate 1 on dev-city results (``{height: {"miou": %}}``):
+    (1) multi-height U at ``read_height`` >= ``threshold``; (2) its curve over ``curve`` never
+    drops by more than ``max_drop`` from one height to the next; (3) multi-height U at
+    ``read_height`` within ``max_gap`` of the single-height control."""
+    m = {int(k): v["miou"] for k, v in multi.items()}
+    s = {int(k): v["miou"] for k, v in single.items()}
+    pts = [m[h] for h in curve]
+    steps = [b - a for a, b in zip(pts, pts[1:])]
+    r1 = m[read_height] >= threshold
+    r2 = all(d >= -max_drop for d in steps)
+    r3 = m[read_height] >= s[read_height] - max_gap
+    return {"rule1_miou_at_read": {"value": m[read_height], "threshold": threshold, "pass": r1},
+            "rule2_monotone": {"curve": dict(zip(curve, pts)), "steps": steps, "max_drop": max_drop, "pass": r2},
+            "rule3_vs_single": {"multi": m[read_height], "single": s[read_height],
+                                "gap": m[read_height] - s[read_height], "max_gap": max_gap, "pass": r3},
+            "pass": bool(r1 and r2 and r3)}

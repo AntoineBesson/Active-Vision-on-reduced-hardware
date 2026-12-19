@@ -1,0 +1,148 @@
+"""Train and evaluate WarpDINOv3SegNet on the Cityscapes 15/3 city split (plan Task 4).
+
+    # train (1x RTX 3090; scripts/cluster/train_warp_seg.sh wraps this)
+    python -m scripts.train_warp_seg train --name U-multi --mode U --heights 384,416,448,512,576 \
+        --cityscapes /tmp/cs --cache-dir /tmp/cs_npy --run-dir ~/avrh_results/warp_seg/runs/U-multi
+    # dev-city curve of a finished run (heights + diagnostic 768/1024)
+    python -m scripts.train_warp_seg eval --run-dir RUN --cityscapes /tmp/cs --heights 384,416,448,512,576,768,1024
+    # Gate 1 (pre-registered rule in the plan)
+    python -m scripts.train_warp_seg gate1 --multi RUN_A --single RUN_B [--threshold 70]
+
+Official Cityscapes val is never read here (guardrail 6): only the cities of
+configs/cityscapes_train_dev_split.json.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+import torch  # noqa: E402
+
+from warp_seg.data import CityscapesFine, load_split  # noqa: E402
+from warp_seg.model import WarpDINOv3SegNet  # noqa: E402
+from warp_seg.train import HEIGHTS, TrainConfig, evaluate, gate1, run_training, warp_hw  # noqa: E402
+
+
+def _ints(s: str):
+    return [int(v) for v in s.split(",") if v.strip()]
+
+
+def _model(cfg: TrainConfig, checkpoint: str = None, pretrained: bool = None) -> WarpDINOv3SegNet:
+    return WarpDINOv3SegNet(mode=cfg.mode, warp_hw=warp_hw(cfg.heights[0], cfg.frame_hw), frame_hw=cfg.frame_hw,
+                            head=cfg.head, depth=cfg.depth,
+                            pretrained=cfg.pretrained if pretrained is None else pretrained,
+                            checkpoint_path=checkpoint)
+
+
+def _device() -> str:
+    return "cuda" if torch.cuda.is_available() else "cpu"
+
+
+def cmd_train(a) -> None:
+    split = load_split(a.split) if a.split else load_split()
+    cfg = TrainConfig(name=a.name, mode=a.mode, head=a.head, depth=a.depth, heights=_ints(a.heights),
+                      epochs=a.epochs, batch=a.batch, lr_backbone=a.lr_backbone, lr_head=a.lr_head,
+                      layer_decay=a.layer_decay, weight_decay=a.weight_decay, warmup_epochs=a.warmup_epochs,
+                      seed=a.seed, pretrained=not a.no_pretrained, eval_every=a.eval_every,
+                      max_steps=a.max_steps, frame_hw=tuple(_ints(a.frame_hw)))
+    cache = Path(a.cache_dir) if a.cache_dir else None
+    train_set = CityscapesFine(a.cityscapes, split["train"], cache_dir=cache)
+    dev_set = CityscapesFine(a.cityscapes, split["dev"], cache_dir=cache)
+    print(f"[train_warp_seg] {cfg.name}: {len(train_set)} train frames ({len(split['train'])} cities), "
+          f"{len(dev_set)} dev frames ({', '.join(split['dev'])})", flush=True)
+    model = _model(cfg, a.dinov3_weights)
+    print(json.dumps(model.describe()), flush=True)
+    run_training(cfg, model, train_set, dev_set, Path(a.run_dir), _device(), workers=a.workers)
+    if a.eval_heights:
+        cmd_eval(argparse.Namespace(run_dir=a.run_dir, cityscapes=a.cityscapes, split=a.split, cache_dir=a.cache_dir,
+                                    heights=a.eval_heights, workers=a.workers, limit=None, out=None))
+
+
+def cmd_eval(a) -> None:
+    run = Path(a.run_dir)
+    w = torch.load(run / "weights.pt", map_location="cpu", weights_only=False)
+    c = w["config"]
+    cfg = TrainConfig(**{k: v for k, v in c.items() if k in TrainConfig.__dataclass_fields__})
+    model = _model(cfg, pretrained=False)
+    model.load_state_dict(w["state_dict"])
+    model.to(_device())
+    split = load_split(a.split) if a.split else load_split()
+    dev_set = CityscapesFine(a.cityscapes, split["dev"], cache_dir=Path(a.cache_dir) if a.cache_dir else None)
+    res = evaluate(model, dev_set, _ints(a.heights), _device(), cfg.frame_hw, cfg.bf16, workers=a.workers,
+                   limit=a.limit)
+    out = Path(a.out) if a.out else run / "dev_eval.json"
+    out.write_text(json.dumps({"run": cfg.name, "dev_cities": split["dev"], "frames": len(dev_set),
+                               "steps": w.get("steps"), "heights": res}, indent=1))
+    print(f"wrote {out}")
+
+
+def cmd_gate1(a) -> None:
+    m = json.loads((Path(a.multi) / "dev_eval.json").read_text())["heights"]
+    s = json.loads((Path(a.single) / "dev_eval.json").read_text())["heights"]
+    res = gate1(m, s, threshold=a.threshold)
+    res["multi_run"], res["single_run"] = str(a.multi), str(a.single)
+    text = json.dumps(res, indent=1)
+    print(text)
+    if a.out:
+        Path(a.out).write_text(text)
+    print("GATE 1:", "PASS" if res["pass"] else "FAIL")
+
+
+def main(argv=None) -> None:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    t = sub.add_parser("train")
+    t.add_argument("--name", required=True)
+    t.add_argument("--mode", default="U", choices=["U", "W1"])
+    t.add_argument("--head", default="fpn4", choices=["fpn4", "fpn2", "eomt"])
+    t.add_argument("--depth", type=int, default=12)
+    t.add_argument("--heights", default=",".join(map(str, HEIGHTS)), help="one value = single-height run")
+    t.add_argument("--epochs", type=int, default=160)
+    t.add_argument("--batch", type=int, default=8)
+    t.add_argument("--lr-backbone", type=float, default=1e-4)
+    t.add_argument("--lr-head", type=float, default=1e-3)
+    t.add_argument("--layer-decay", type=float, default=0.85)
+    t.add_argument("--weight-decay", type=float, default=0.01)
+    t.add_argument("--warmup-epochs", type=float, default=5.0)
+    t.add_argument("--seed", type=int, default=0)
+    t.add_argument("--eval-every", type=int, default=20)
+    t.add_argument("--eval-heights", default="", help="after training, write dev_eval.json at these heights")
+    t.add_argument("--max-steps", type=int, default=None)
+    t.add_argument("--frame-hw", default="1024,2048")
+    t.add_argument("--no-pretrained", action="store_true", help="random ViT (smoke tests only)")
+    t.add_argument("--dinov3-weights", default=None, help="timm-format DINOv3 ViT-S/16 file (else the HF cache)")
+    t.add_argument("--cityscapes", required=True)
+    t.add_argument("--cache-dir", default=None, help="decoded-array cache (e.g. on /tmp)")
+    t.add_argument("--split", default=None)
+    t.add_argument("--run-dir", required=True)
+    t.add_argument("--workers", type=int, default=8)
+    t.set_defaults(fn=cmd_train)
+    e = sub.add_parser("eval")
+    e.add_argument("--run-dir", required=True)
+    e.add_argument("--cityscapes", required=True)
+    e.add_argument("--cache-dir", default=None)
+    e.add_argument("--split", default=None)
+    e.add_argument("--heights", default="384,416,448,512,576,768,1024")
+    e.add_argument("--workers", type=int, default=4)
+    e.add_argument("--limit", type=int, default=None)
+    e.add_argument("--out", default=None)
+    e.set_defaults(fn=cmd_eval)
+    g = sub.add_parser("gate1")
+    g.add_argument("--multi", required=True)
+    g.add_argument("--single", required=True)
+    g.add_argument("--threshold", type=float, default=70.0)
+    g.add_argument("--out", default=None)
+    g.set_defaults(fn=cmd_gate1)
+    a = p.parse_args(argv)
+    a.fn(a)
+
+
+if __name__ == "__main__":
+    main()

@@ -14,7 +14,7 @@ decoder's resolution (for training and tests).
 
 from __future__ import annotations
 
-from typing import List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import torch
 import torch.nn as nn
@@ -115,15 +115,14 @@ class WarpDINOv3SegNet(nn.Module):
         self.num_classes = int(num_classes)
         # geometry_aware=False is ablation W3: uniform RoPE, no log-scale inputs
         self.geometry_aware = bool(geometry_aware)
-        if mode == "U":
-            self.front = UniformView(frame_hw, warp_hw)
-        elif mode == "W1":
-            dy, dx = prior if prior is not None else horizon_prior()
-            self.front = StaticWarp(frame_hw, warp_hw, dy, dx)
-        else:
-            self.front = WarpFrontEnd1D(frame_hw, warp_hw)
+        self._prior = prior
+        self.front = self._make_front(self.warp_hw)
         if not self.geometry_aware:  # W3: the uniform grid's coordinates (FP32 inside UniformView)
             self.uniform_grid = UniformView(frame_hw, warp_hw)
+        # per-height front ends for multi-height training (guardrail 5); not registered, so the
+        # state dict does not depend on which heights were visited. W2's learned net is shared.
+        self._fronts: Dict[Tuple[int, int], Tuple[nn.Module, Optional[nn.Module]]] = {
+            self.warp_hw: (self.front, getattr(self, "uniform_grid", None))}
         self.register_buffer("mean", torch.tensor(IMAGENET_MEAN).view(1, 3, 1, 1), persistent=False)
         self.register_buffer("std", torch.tensor(IMAGENET_STD).view(1, 3, 1, 1), persistent=False)
         nq = num_queries if head == "eomt" else 0
@@ -153,6 +152,42 @@ class WarpDINOv3SegNet(nn.Module):
             self.mask_head = nn.Sequential(nn.Linear(d, d), nn.GELU(), nn.Linear(d, d), nn.GELU(), nn.Linear(d, d))
 
     # ------------------------------------------------------------------ #
+    def _make_front(self, warp_hw: Tuple[int, int]) -> nn.Module:
+        if self.mode == "U":
+            return UniformView(self.frame_hw, warp_hw)
+        if self.mode == "W1":
+            dy, dx = self._prior if self._prior is not None else horizon_prior()
+            return StaticWarp(self.frame_hw, warp_hw, dy, dx)
+        return WarpFrontEnd1D(self.frame_hw, warp_hw)
+
+    def set_warp_hw(self, warp_hw: Tuple[int, int]) -> "WarpDINOv3SegNet":
+        """Switch the warped (network input) size, keeping every learned weight.
+
+        The ViT, stem and decoder are size-agnostic; only the front end's geometry depends on
+        the size. Front ends are cached per size and moved to this model's device on use. For
+        W2 the saliency net and ``alpha`` are the same objects at every size."""
+        hw = tuple(int(v) for v in warp_hw)
+        if hw == self.warp_hw:
+            return self
+        if hw not in self._fronts:
+            front = self._make_front(hw)
+            if self.mode == "W2":
+                front.net = self.front.net
+                front._buffers["alpha"] = self.front._buffers["alpha"]
+            grid = UniformView(self.frame_hw, hw) if not self.geometry_aware else None
+            self._fronts[hw] = (front, grid)
+        front, grid = self._fronts[hw]
+        dev = self.mean.device
+        front.to(dev)
+        front.train(self.training)
+        if self.mode == "W2":  # the shared alpha buffer may have been replaced by .to()
+            front._buffers["alpha"] = self.front._buffers["alpha"]
+        self.front = front
+        if grid is not None:
+            self.uniform_grid = grid.to(dev)
+        self.warp_hw = hw
+        return self
+
     def _rope_inputs(self, w: WarpOut) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
         if not self.geometry_aware:
             return self.uniform_grid.coords, None
