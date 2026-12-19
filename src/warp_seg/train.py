@@ -69,6 +69,8 @@ class TrainConfig:
     def __post_init__(self) -> None:
         if self.mode not in ("U", "W1"):
             raise ValueError(f"mode {self.mode!r}: only U and W1 train in Task 4 (W2 comes with Task 5)")
+        if self.head not in ("fpn4", "fpn2"):
+            raise ValueError(f"head {self.head!r}: eomt is not trainable with cross-entropy (use fpn4 or fpn2)")
         self.heights = [int(h) for h in self.heights]
         if any(h % 16 for h in self.heights):
             raise ValueError(f"heights {self.heights} must be multiples of 16")
@@ -96,7 +98,7 @@ def param_groups(model: nn.Module, cfg: TrainConfig) -> List[Dict[str, Any]]:
             sub = n[len("vit.vit."):]
             if sub.startswith("blocks."):
                 layer = int(sub.split(".")[1]) + 1
-            elif sub.startswith("norm") or sub.startswith("fc_norm") or sub.startswith("head"):
+            elif sub.startswith("norm.") or sub.startswith("fc_norm.") or sub.startswith("head."):
                 layer = depth
             else:  # patch_embed, cls_token, reg_token, pos/rope params
                 layer = 0
@@ -151,7 +153,8 @@ def evaluate(model: nn.Module, dataset, heights: Sequence[int], device: str, fra
     model.eval()
     use_bf16 = bf16 and str(device).startswith("cuda")
     out: Dict[str, Any] = {}
-    loader = torch.utils.data.DataLoader(dataset, batch_size=1, shuffle=False, num_workers=workers)
+    loader = torch.utils.data.DataLoader(dataset, batch_size=1, shuffle=False, num_workers=workers,
+                                         pin_memory=str(device).startswith("cuda"))
     for h in heights:
         model.set_warp_hw(warp_hw(h, frame_hw))
         cm = ConfusionMatrix(len(CITYSCAPES_CLASSES), IGNORE, CITYSCAPES_CLASSES)
@@ -183,13 +186,18 @@ def run_training(cfg: TrainConfig, model: nn.Module, train_set, dev_set, out_dir
     out_dir.mkdir(parents=True, exist_ok=True)
     run_json = out_dir / "run.json"
     conf = json.loads(json.dumps(asdict(cfg)))
+    train_cities = getattr(train_set, "cities", None)
+    dev_cities = getattr(dev_set, "cities", None)
     if run_json.exists():
-        old = json.loads(run_json.read_text())["config"]
+        prev = json.loads(run_json.read_text())
+        old = prev["config"]
         strip = lambda d: {k: v for k, v in d.items() if k not in ("max_steps", "notes")}  # noqa: E731
-        if strip(old) != strip(conf):
+        if (strip(old) != strip(conf)
+                or prev.get("train_cities") != train_cities
+                or prev.get("dev_cities") != dev_cities):
             raise SystemExit(f"{out_dir} holds another run ({old.get('name')}): use another folder")
-    run_json.write_text(json.dumps({"config": conf, "train_cities": getattr(train_set, "cities", None),
-                                    "dev_cities": getattr(dev_set, "cities", None),
+    run_json.write_text(json.dumps({"config": conf, "train_cities": train_cities,
+                                    "dev_cities": dev_cities,
                                     "n_train": len(train_set), "n_dev": len(dev_set)}, indent=1))
     if (out_dir / "weights.pt").exists():
         log(f"[train_warp_seg] {cfg.name}: already finished")
@@ -218,6 +226,7 @@ def run_training(cfg: TrainConfig, model: nn.Module, train_set, dev_set, out_dir
     step = start_epoch * per_epoch
     gen = torch.Generator().manual_seed(cfg.seed + 1)
     t_start = time.time()
+    stopped_early = False
     with open(out_dir / "log.jsonl", "a", encoding="utf-8") as logf:
         for epoch in range(start_epoch, cfg.epochs):
             gen.manual_seed(cfg.seed * 7919 + epoch)
@@ -242,10 +251,10 @@ def run_training(cfg: TrainConfig, model: nn.Module, train_set, dev_set, out_dir
                 x, y = augment_batch(img, lab, gen, cfg.zoom, cfg.flip, cfg.jitter)
                 if tuple(x.shape[-2:]) != cfg.frame_hw:
                     raise ValueError(f"frames are {tuple(x.shape[-2:])}, the model expects {cfg.frame_hw}")
+                opt.zero_grad(set_to_none=True)
                 with torch.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
                     logits = frame_logits(model, x)
                 loss = F.cross_entropy(logits.float(), y, ignore_index=IGNORE)
-                opt.zero_grad(set_to_none=True)
                 loss.backward()
                 gn = torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.grad_clip)
                 opt.step()
@@ -260,24 +269,34 @@ def run_training(cfg: TrainConfig, model: nn.Module, train_set, dev_set, out_dir
                            "elapsed_s": round(time.time() - t_start, 1)}
                     if str(device).startswith("cuda"):
                         rec["max_mem_gib"] = round(torch.cuda.max_memory_allocated() / 2**30, 2)
+                        rec["max_res_gib"] = round(torch.cuda.max_memory_reserved() / 2**30, 2)
                     logf.write(json.dumps(rec) + "\n")
                     logf.flush()
                 if cfg.max_steps is not None and step >= cfg.max_steps:
                     break
                 t_data = time.time()
+            if not torch.isfinite(loss_sum):
+                raise FloatingPointError(f"non-finite loss in epoch {epoch + 1} (step {step})")
             ep_s = time.time() - t_ep
             log(f"[train_warp_seg] {cfg.name} epoch {epoch + 1}/{cfg.epochs}: loss {float(loss_sum) / max(n, 1):.4f}, "
                 f"{ep_s:.0f} s ({wait:.0f} s waiting for data)")
-            _save_atomic({"model": model.state_dict(), "opt": opt.state_dict(), "epoch": epoch + 1,
-                          "step": step}, ckpt)
+            epoch_finished = n == per_epoch
             stop = cfg.max_steps is not None and step >= cfg.max_steps
-            if cfg.eval_every and ((epoch + 1) % cfg.eval_every == 0) and not stop:
+            if epoch_finished:
+                _save_atomic({"model": model.state_dict(), "opt": opt.state_dict(), "epoch": epoch + 1,
+                              "step": step}, ckpt)
+            if cfg.eval_every and epoch_finished and ((epoch + 1) % cfg.eval_every == 0) and not stop:
                 mon = evaluate(model, dev_set, [cfg.eval_height], device, cfg.frame_hw, cfg.bf16,
                                workers=min(workers, 4), log=log)
                 with open(out_dir / "dev_monitor.jsonl", "a", encoding="utf-8") as mf:
                     mf.write(json.dumps({"epoch": epoch + 1, "step": step, **mon}) + "\n")
             if stop:
+                stopped_early = step < total
                 break
+    if stopped_early:
+        log(f"[train_warp_seg] {cfg.name}: stopped early at step {step}/{total} (max_steps={cfg.max_steps}); "
+            f"weights.pt not written")
+        return {"done": False, "steps": step, "stopped_early": True}
     model.set_warp_hw(warp_hw(cfg.heights[0], cfg.frame_hw))
     _save_atomic({"state_dict": model.state_dict(), "config": conf, "steps": step}, out_dir / "weights.pt")
     log(f"[train_warp_seg] {cfg.name}: done, {step} steps, {(time.time() - t_start) / 3600:.2f} h")

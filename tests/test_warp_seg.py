@@ -127,9 +127,46 @@ def test_static_uniform_prior_is_uniform():
 
 
 def test_half_keeps_geometry_fp32():
-    m = WarpDINOv3SegNet(mode="W1", warp_hw=WARP, frame_hw=FRAME, depth=2).half()
+    m = WarpDINOv3SegNet(mode="W1", warp_hw=WARP, frame_hw=FRAME, depth=2)
+    coords_before = m.front.coords.clone()
+    gy_before = m.front.gy.clone()
+    gx_before = m.front.gx.clone()
+    tls_before = m.front.token_ls.clone()
+    m = m.half()
     assert m.front.coords.dtype == torch.float32 and m.front.gy.dtype == torch.float32
+    assert m.front.gx.dtype == torch.float32 and m.front.token_ls.dtype == torch.float32
+    assert torch.equal(m.front.coords, coords_before)
+    assert torch.equal(m.front.gy, gy_before)
+    assert torch.equal(m.front.gx, gx_before)
+    assert torch.equal(m.front.token_ls, tls_before)
     assert m.front.my.dtype == torch.float16
+
+
+def test_unwarp_logits_bf16_preserves_precision():
+    from warp_seg.frontend import unwarp_logits
+
+    gy = unwarp_axis(torch.ones(64), 1024)
+    gx = unwarp_axis(torch.ones(128), 2048)
+    # Linear ramp in x: BF16 coordinate quantization would stair-step adjacent columns to identical values
+    ramp = torch.linspace(-1.0, 1.0, 256, dtype=torch.float32).view(1, 1, 1, 256).expand(1, 1, 128, 256).contiguous()
+    ref = unwarp_logits(ramp, (gy, gx))
+    out = unwarp_logits(ramp.bfloat16(), (gy, gx))
+    assert out.dtype == torch.float32
+    assert (out - ref).abs().max().item() < 1e-2
+    # Adjacent interior columns in |x| > 0.5 must remain strictly distinct (not collapsed to 4-wide BF16 steps)
+    diffs = out[0, 0, 512, 1500:1600].diff()
+    assert (diffs > 0).all()
+
+
+def test_w2_rejects_batch_gt_1_and_extreme_negative_saliency():
+    fe = WarpFrontEnd1D(FRAME, WARP).eval()
+    with pytest.raises(ValueError, match="batch size 1"):
+        fe(torch.rand(2, 3, *FRAME))
+    # Extreme negative bias drives softplus to 0.0: densities must stay finite (no 0/0 NaN)
+    with torch.no_grad():
+        fe.net[-1].bias.fill_(-200.0)
+    dy, dx = fe.densities(torch.rand(1, 3, *FRAME))
+    assert torch.isfinite(dy).all() and torch.isfinite(dx).all()
 
 
 @pytest.mark.parametrize("mode", ["U", "W1", "W2"])
@@ -171,3 +208,34 @@ def test_gradients_flow_to_warp_frontend():
     torch.nn.functional.cross_entropy(full, target).backward()
     g = m.front.net[-1].weight.grad  # zero-init layer: the first to receive a gradient
     assert g is not None and torch.isfinite(g).all() and g.abs().sum().item() > 0
+
+
+def test_ignore_255_zero_grad():
+    from warp_seg.frontend import unwarp_logits
+
+    torch.manual_seed(0)
+    m = WarpDINOv3SegNet(mode="W2", warp_hw=WARP, frame_hw=FRAME, depth=2).eval()
+    frame = torch.rand(1, 3, *FRAME)
+    target = torch.randint(0, 19, (1, *FRAME))
+    mask = torch.zeros_like(target, dtype=torch.bool)
+    mask[:, :64, :] = True
+    target[mask] = 255
+
+    logits, w = m.logits(frame)
+    full = unwarp_logits(logits, w.grid)
+    full.retain_grad()
+    loss1 = torch.nn.functional.cross_entropy(full, target, ignore_index=255)
+    loss1.backward()
+    assert full.grad[:, :, :64, :].abs().max().item() == 0.0
+    g1 = m.front.net[-1].weight.grad.clone()
+
+    m.zero_grad(set_to_none=True)
+    logits2, w2 = m.logits(frame)
+    full2 = unwarp_logits(logits2, w2.grid)
+    # Perturbing logits strictly on ignore_index=255 pixels must leave loss and warp gradients unchanged
+    perturb = torch.zeros_like(full2)
+    perturb[:, :, :64, :] = 10.0
+    loss2 = torch.nn.functional.cross_entropy(full2 + perturb, target, ignore_index=255)
+    loss2.backward()
+    assert torch.allclose(loss1.detach(), loss2.detach())
+    assert torch.allclose(g1, m.front.net[-1].weight.grad)

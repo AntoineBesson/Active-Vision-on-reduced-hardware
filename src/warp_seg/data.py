@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import json
 import math
+import os
+import uuid
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple, Union
 
@@ -120,7 +122,7 @@ class CityscapesFine(torch.utils.data.Dataset):
             else:
                 frame, label = self._decode(i)
                 for f, a in ((fi, frame), (fl, label)):  # atomic: workers may race on a key
-                    tmp = f.with_suffix(f".{np.random.randint(1 << 30)}.tmp.npy")
+                    tmp = f.with_suffix(f".{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp.npy")
                     np.save(tmp, a)
                     tmp.replace(f)
         return torch.from_numpy(np.ascontiguousarray(frame)), torch.from_numpy(np.ascontiguousarray(label))

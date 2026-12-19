@@ -145,6 +145,9 @@ def unwarp_axis(density: torch.Tensor, n_frame: int) -> torch.Tensor:
 def unwarp_logits(logits: torch.Tensor, grid: Tuple[torch.Tensor, torch.Tensor]) -> torch.Tensor:
     """``u1``: bilinear ``grid_sample`` of warped logits back to the frame grid."""
     gy, gx = grid
+    # BF16 has only 7 mantissa bits (collapses W=2048 to 898 unique coords); unwarp in FP32, keeping FP16 for T4.
+    if logits.dtype == torch.bfloat16:
+        logits = logits.float()
     b = logits.shape[0]
     h, w = gy.numel(), gx.numel()
     g = torch.stack([gx.to(logits.dtype).view(1, 1, w).expand(b, h, w),
@@ -206,11 +209,12 @@ class _Geometry(nn.Module):
     _fp32 = ("coords", "token_ls", "gy", "gx")
 
     def _apply(self, fn, recurse=True):
+        orig = {k: self._buffers.get(k) for k in self._fp32}
         super()._apply(fn, recurse=recurse)
-        for k in self._fp32:
-            v = self._buffers.get(k)
-            if v is not None and v.is_floating_point() and v.dtype != torch.float32:
-                self._buffers[k] = v.float()
+        for k, prev in orig.items():
+            cur = self._buffers.get(k)
+            if prev is not None and cur is not None and prev.is_floating_point():
+                self._buffers[k] = prev.to(device=cur.device, dtype=torch.float32)
         return self
 
 
@@ -290,13 +294,16 @@ class WarpFrontEnd1D(_Geometry):
         self.register_buffer("alpha", torch.tensor(float(alpha)), persistent=True)
 
     def densities(self, frame: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+        if frame.shape[0] != 1:
+            raise ValueError(f"WarpFrontEnd1D currently supports batch size 1, got {frame.shape[0]} "
+                             f"(batched per-sample W2 lands in Task 5)")
         low = F.avg_pool2d(frame, kernel_size=8, stride=8)
         sal = F.softplus(self.net(low).float()).mean(dim=(0, 1))  # (h/16, w/16)
         a = self.alpha.float()
         my_ = sal.mean(dim=1)
         mx_ = sal.mean(dim=0)
-        dy = (1.0 - a) + a * my_ / my_.mean()
-        dx = (1.0 - a) + a * mx_ / mx_.mean()
+        dy = (1.0 - a) + a * my_ / my_.mean().clamp(min=1e-6)
+        dx = (1.0 - a) + a * mx_ / mx_.mean().clamp(min=1e-6)
         return (clip_axis_density(dy, self.d_min, self.d_max, self.rounds),
                 clip_axis_density(dx, self.d_min, self.d_max, self.rounds))
 

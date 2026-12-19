@@ -59,8 +59,8 @@ def cmd_train(a) -> None:
           f"{len(dev_set)} dev frames ({', '.join(split['dev'])})", flush=True)
     model = _model(cfg, a.dinov3_weights)
     print(json.dumps(model.describe()), flush=True)
-    run_training(cfg, model, train_set, dev_set, Path(a.run_dir), _device(), workers=a.workers)
-    if a.eval_heights:
+    res = run_training(cfg, model, train_set, dev_set, Path(a.run_dir), _device(), workers=a.workers)
+    if a.eval_heights and res.get("done"):
         cmd_eval(argparse.Namespace(run_dir=a.run_dir, cityscapes=a.cityscapes, split=a.split, cache_dir=a.cache_dir,
                                     heights=a.eval_heights, workers=a.workers, limit=None, out=None))
 
@@ -100,8 +100,8 @@ def main(argv=None) -> None:
     sub = p.add_subparsers(dest="cmd", required=True)
     t = sub.add_parser("train")
     t.add_argument("--name", required=True)
-    t.add_argument("--mode", default="U", choices=["U", "W1"])
-    t.add_argument("--head", default="fpn4", choices=["fpn4", "fpn2", "eomt"])
+    t.add_argument("--mode", default="U", choices=["U"], help="Task 4 trains U; W1/W2 land in Task 5")
+    t.add_argument("--head", default="fpn4", choices=["fpn4", "fpn2"])
     t.add_argument("--depth", type=int, default=12)
     t.add_argument("--heights", default=",".join(map(str, HEIGHTS)), help="one value = single-height run")
     t.add_argument("--epochs", type=int, default=160)

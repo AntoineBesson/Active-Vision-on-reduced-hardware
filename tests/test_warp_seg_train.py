@@ -16,11 +16,14 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT))
 
 pytest.importorskip("timm")
-cv2 = pytest.importorskip("cv2")
+try:
+    import cv2
+except ImportError:
+    cv2 = None
 
 from warp_seg.data import IGNORE, CityscapesFine, augment_batch, load_split, to_train_ids  # noqa: E402
 from warp_seg.model import WarpDINOv3SegNet  # noqa: E402
-from warp_seg.train import TrainConfig, gate1, height_for_step, lr_factor, param_groups, warp_hw  # noqa: E402
+from warp_seg.train import TrainConfig, gate1, height_for_step, lr_factor, param_groups, run_training, warp_hw  # noqa: E402
 
 
 def test_split_is_15_3_and_disjoint():
@@ -113,6 +116,15 @@ def test_gate1_rule():
     assert not gate1(curve([66, 68, 69, 71, 72]), curve([0, 0, 0, 72.5, 0]))["pass"]  # rule 3
 
 
+def _write_png(path: Path, arr: np.ndarray, color: bool) -> None:
+    if cv2 is not None:
+        cv2.imwrite(str(path), arr[:, :, ::-1] if color else arr)
+    else:
+        from PIL import Image
+
+        Image.fromarray(arr).save(path)
+
+
 def _fake_cityscapes(root: Path, cities, n=3, hw=(64, 128)):
     rng = np.random.default_rng(0)
     ids = np.array(list({7: 0, 8: 1, 11: 2, 26: 13, 23: 10, 1: 255}.keys()), dtype=np.uint8)
@@ -123,8 +135,8 @@ def _fake_cityscapes(root: Path, cities, n=3, hw=(64, 128)):
             key = f"{c}_000000_{i:06d}"
             lab = ids[rng.integers(0, len(ids), (hw[0] // 8, hw[1] // 8))].repeat(8, 0).repeat(8, 1)
             img = (rng.random((*hw, 3)) * 60).astype(np.uint8) + (lab[..., None] * 5).astype(np.uint8)
-            cv2.imwrite(str(root / "leftImg8bit/train" / c / f"{key}_leftImg8bit.png"), img)
-            cv2.imwrite(str(root / "gtFine/train" / c / f"{key}_gtFine_labelIds.png"), lab)
+            _write_png(root / "leftImg8bit/train" / c / f"{key}_leftImg8bit.png", img, color=True)
+            _write_png(root / "gtFine/train" / c / f"{key}_gtFine_labelIds.png", lab, color=False)
 
 
 def test_end_to_end_tiny(tmp_path):
@@ -143,13 +155,15 @@ def test_end_to_end_tiny(tmp_path):
             "--frame-hw", "64,128", "--no-pretrained", "--cityscapes", str(cs), "--split", str(split),
             "--cache-dir", str(tmp_path / "npy"), "--run-dir", str(run), "--workers", "0", "--eval-every", "1",
             "--warmup-epochs", "1"]
-    tws.main(base + ["--epochs", "2", "--max-steps", "3"])  # 3 steps = 1 epoch, as if the job were cut
+    # Stopping at 3 steps = end of epoch 1 of 2: saves ckpt_last.pt, does NOT write weights.pt or dev_eval.json
+    tws.main(base + ["--epochs", "2", "--max-steps", "3", "--eval-heights", "32,48"])
     state = torch.load(run / "ckpt_last.pt", weights_only=False)
     assert state["epoch"] == 1 and state["step"] == 3
-    (run / "weights.pt").unlink()
+    assert not (run / "weights.pt").exists()
+    assert not (run / "dev_eval.json").exists()
     with pytest.raises(SystemExit):  # another config in the same folder is refused
         tws.main(base + ["--epochs", "3"])
-    tws.main(base + ["--epochs", "2"])  # resumes after epoch 1
+    tws.main(base + ["--epochs", "2"])  # resumes cleanly after epoch 1 without needing to delete weights.pt
     assert torch.load(run / "ckpt_last.pt", weights_only=False)["step"] == 6
     assert (run / "weights.pt").exists()
     logs = [json.loads(l) for l in (run / "log.jsonl").read_text().splitlines()]
@@ -162,6 +176,46 @@ def test_end_to_end_tiny(tmp_path):
     assert all(0 <= v["miou"] <= 100 for v in ev["heights"].values())
 
 
-def test_w2_not_trainable_yet():
+def test_max_steps_mid_epoch_smoke_skips_ckpt_weights_and_eval(tmp_path):
+    from scripts import train_warp_seg as tws
+
+    cs = tmp_path / "cs"
+    split = tmp_path / "split.json"
+    split.write_text(json.dumps({"train": ["aachen", "bochum"], "dev": ["zurich"]}))
+    _fake_cityscapes(cs, ["aachen", "bochum", "zurich"])
+    run = tmp_path / "smoke"
+    # 6 train frames, batch=2 -> per_epoch=3; --max-steps 2 stops mid-epoch
+    tws.main(["train", "--name", "smoke", "--mode", "U", "--depth", "2", "--heights", "32", "--batch", "2",
+              "--frame-hw", "64,128", "--no-pretrained", "--cityscapes", str(cs), "--split", str(split),
+              "--run-dir", str(run), "--workers", "0", "--epochs", "1", "--max-steps", "2",
+              "--eval-every", "0", "--eval-heights", "32,48"])
+    assert not (run / "ckpt_last.pt").exists()
+    assert not (run / "weights.pt").exists()
+    assert not (run / "dev_eval.json").exists()
+    logs = [json.loads(l) for l in (run / "log.jsonl").read_text().splitlines()]
+    assert len(logs) == 1 and logs[0]["step"] == 2
+
+
+def test_nan_in_tail_steps_raises_before_saving_ckpt(tmp_path):
+    cs = tmp_path / "cs"
+    _fake_cityscapes(cs, ["aachen", "zurich"], n=2)
+    train_set = CityscapesFine(cs, ["aachen"])
+    dev_set = CityscapesFine(cs, ["zurich"])
+    cfg = TrainConfig(name="nan_test", mode="U", depth=2, heights=[32], frame_hw=(64, 128),
+                      epochs=1, batch=2, eval_every=0, bf16=False, pretrained=False)
+    m = WarpDINOv3SegNet(mode="U", warp_hw=(32, 64), frame_hw=(64, 128), depth=2)
+    with torch.no_grad():
+        m.cls.bias.fill_(float("nan"))
+    run = tmp_path / "nan_run"
+    # Only 1 step in the epoch (not a multiple of 50): epoch-end check must still raise before saving ckpt_last.pt
+    with pytest.raises(FloatingPointError):
+        run_training(cfg, m, train_set, dev_set, run, "cpu", workers=0)
+    assert not (run / "ckpt_last.pt").exists()
+    assert not (run / "weights.pt").exists()
+
+
+def test_w2_and_eomt_not_trainable_yet():
     with pytest.raises(ValueError):
         TrainConfig(name="x", mode="W2")
+    with pytest.raises(ValueError):
+        TrainConfig(name="x", head="eomt")
