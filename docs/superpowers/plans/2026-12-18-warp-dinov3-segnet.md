@@ -98,8 +98,10 @@ Input frame (1, 3, 1024, 2048)
 
 | Variant | Warped `Hw×Ww` | Tokens `N` (`1/16`) | Projected T4 E2E (`FUSE_BN=True`) | Note on Baselines |
 | :--- | :---: | :---: | :---: | :--- |
-| **`WarpDINOv3-384`** | `384×768` (`s=0.375`) | `24×48 = 1,152` | `~10.7–11.5 ms` (`W1` ~`9.3–10.1 ms`) | Competes against `PIDNet-S`/`BiSeNetV2` `s=0.5–0.75` curves (BN-fused) + `D-FINE-seg-N` |
-| **`WarpDINOv3-512`** | `512×1024` (`s=0.5`) | `32×64 = 2,048` | `~19.0–20.0 ms` (`W1` ~`17.5–18.5 ms`) | Competes against `PIDNet-S`/`BiSeNetV2` `s=0.75–1.0` curves (BN-fused) + `D-FINE-seg-N/-S` |
+| **`WarpDINOv3-384`** (primary) | `384×768` (`s=0.375`) | `24×48 = 1,152` | **measured `13.7 ms` `U`/`W1`, `14.5 ms` `W2`** (projected `10.7–11.5`) | Between `PIDNet-S` `s=0.75` (`~11.9 ms` warm) and `s=1.0`; `D-FINE-seg-S` `s=0.5` (`14.1 ms`) |
+| **`WarpDINOv3-448`** (secondary) | `448×896` (`s=0.4375`) | `28×56 = 1,568` | **measured `19.0 ms` `U`, `18.8` `W1`, `19.9` `W2`** | About `PIDNet-S` `s=1.0` (`~19.3 ms` warm); `D-FINE-seg-N` `s=0.75` (`20.0 ms`) |
+
+**Gate 0 measured (2026-12-19, T4 session `g0-s1`, `results/warp_seg/gate0/SUMMARY.md`):** the projections were optimistic (`512×1024` at 12 blocks is `26.3 ms`, not `~19.5`). Antoine's Gate 0 decision: **`fpn4` decoder, full 12-block neck, operating points at heights `384` and `448`** (height `512` replaced by `448`, which costs what `PIDNet-S` `s=1.0` costs).
 
 - **Note on video saliency (future follow-up):** A `128×256` RGB CNN has limited semantics; on Cityscapes-VPS video, feeding frame `t-1`'s own prediction (FOVEA-style, near-zero inference cost) is a natural follow-up after static Cityscapes fine is validated. On static images, `W1` (learned static horizon prior, `~0 ms` extra) is the cost-free reference that `W2` must beat despite its `~1.4 ms` front-end cost.
 
@@ -165,7 +167,7 @@ Every session working on this plan **must** enforce these seven rules:
   - `WarpDINOv3SegNet` (`U`, `W1`, `W2`) across `384×768` and `512×1024`, comparing `fpn4` vs. `fpn2` (`192×384` head at `s=0.375`) vs. `eomt` query head, and `12L` vs. `8–10L` neck;
   - **`U`, `W1` and `W2` height curves** at `{384, 416, 448, 512, 576}` (each variant is trained multi-height, so each is read along its own curve at equal latency);
   - **BN-fused `PIDNet-S`** (5 scales), **BN-fused `BiSeNetV2`** (5 scales), and **`D-FINE-seg-N` / `D-FINE-seg-S`** (PyTorch FP16 CUDA graph, same protocol; eager FP16 fallback, labelled `eager`, if graph capture fails). Notebook: `notebooks/gate0_warp_dinov3_colab.ipynb`.
-- [ ] **Gate 0 decision:** Pick the best decoder (`fpn4` / `fpn2` / `eomt`) and neck depth (`12L` vs. `8–10L`) so `WarpDINOv3-384` and `WarpDINOv3-512` sit cleanly below the BN-fused `PIDNet-S` `s=0.75` and `s=1.0` latencies before spending 3090 training hours.
+- [x] **Gate 0 decision (Antoine, 2026-12-19):** `fpn4` (cheapest decoder at both heights: `eomt` +0.6–1.2 ms, `fpn2` +1.4–2.2 ms), **12 blocks** (keep every pretrained block; curves are compared at equal latency, so no point has to sit under a given `PIDNet-S` point), operating points **`384`** (primary, `~13.7–14.5 ms`) and **`448`** (secondary, `~19–20 ms`). Results: `results/warp_seg/gate0/`.
 
 ### Task 4: Training Harness, Uniform Baseline `U` & Gate 1 on Dev Cities (`2` runs = `~10–14` 3090-hrs)
 - [ ] Implement `scripts/train_warp_seg.py` and `scripts/cluster/train_warp_seg.sh` (1× RTX 3090, `≥ 8` CPUs, `/tmp` pre-decoded arrays, BF16 AMP, `batch = 8`, `160` epochs, AdamW `wd = 0.01`, cosine LR with 5-epoch warmup, backbone LR `1e-4` × layer decay `0.85`, head/stem LR `1e-3`, full-aspect/wide crops so 1D warp sees realistic driving perspective).
@@ -173,12 +175,12 @@ Every session working on this plan **must** enforce these seven rules:
 - [ ] **Gate 1 (measured on the 3 dev cities ONLY — do NOT read official `val`). Pre-registered pass rule, fixed before the run:**
   1. multi-height `U` read at height `512` reaches **`≥ 70.0` mIoU** on the dev cities;
   2. its dev curve is monotone over `{384, 416, 448, 512, 576}` (each step `≥ −0.3` mIoU);
-  3. multi-height `U` at `512` is within **`1.0` mIoU** of the single-height `U-512` control (otherwise multi-height training is too costly and the plan must be revisited before Task 5).
+  3. multi-height `U` at `512` is within **`1.0` mIoU** of the single-height `U-512` control (Gate 1 stays at `512` after the Gate 0 decision: it checks training health, and `512` remains on the trained height curve) (otherwise multi-height training is too costly and the plan must be revisited before Task 5).
   - Reading `U` at heights `768`/`1024` against LightlyTrain's `78.6` (trained at `1024×1024`) is a **diagnostic only**, not a pass rule: a gap there is expected from the train/test resolution mismatch and does not by itself mean a bug.
   - If rule 1 or 2 fails, debug preprocessing/LR/augmentations on dev before Task 5. Antoine may change the `70.0` threshold **before** the run, never after.
 
 ### Task 5: Warp Ablations on the 15/3 Dev Split (`4` runs = `~20–28` 3090-hrs)
-**Primary operating point (pre-registered, review fix 2026-12-18): warped height `384` (`384×768`, `s = 0.375`, `~11 ms`).** All ablations are read on the dev cities at the measured T4 latency of their height-`384` point; height `512` is secondary (reported, never a pass path). All runs use the multi-height schedule of guardrail 5.
+**Primary operating point (pre-registered, review fix 2026-12-18; latency measured in Gate 0): warped height `384` (`384×768`, `s = 0.375`, `~13.7 ms` `U`/`W1`, `~14.5 ms` `W2`).** All ablations are read on the dev cities at the measured T4 latency of their height-`384` point; height `448` is secondary (reported, never a pass path). All runs use the multi-height schedule of guardrail 5.
 - [ ] **W1 (Static Horizon Prior):** Learned/scored static prior `P` (`~0 ms` extra) + scene-coord RoPE + log-scale stem.
 - [ ] **W2 (Learned `WarpFrontEnd1D`):** Zero-init identity front-end, `α = 0` epochs `1–5`, linear ramp `0 → 1` epochs `5–20`, `0.1×` LR + smoothness/entropy regularizer.
 - [ ] **W3 (Geometry-Awareness Ablation):** Identical to `W2`, with uniform RoPE and no log-scale channels — directly tests whether warp-geometry awareness helps on the 15/3 dev split.
@@ -228,7 +230,7 @@ Distillation is decided **before** any `val` read (review fix 2026-12-18: the pr
 ## 8. Pre-Registered Success Criteria
 
 1. **Criterion 1 — Active-Vision Warp Gain (Self-Pareto, Latency-Matched, Multi-Seed). One variant, one operating point, two endpoints (review fix 2026-12-18):**
-   - **Variant:** the single `W*` chosen on dev in Task 5. **Operating point:** `W*`'s measured T4 latency at warped height `384`, read against `U`'s height curve interpolated at that latency. Height `512` is reported but cannot pass the criterion.
+   - **Variant:** the single `W*` chosen on dev in Task 5. **Operating point:** `W*`'s measured T4 latency at warped height `384`, read against `U`'s height curve interpolated at that latency. Height `448` is reported but cannot pass the criterion.
    - **Endpoint A (mIoU):** across the 2 (or 3) seeds trained on all 18 Cityscapes train cities, `W*` beats latency-matched `U` on official Cityscapes `val` by **`≥ +1.0 mIoU`** (seed mean `≥ +1.0`, and every seed's **97.5%** image bootstrap CI strictly `> 0`).
    - **Endpoint B (moving objects):** `W*` gains **`≥ +2.0 pts`** on `results/objects/` tiny+small moving-object recall on VPS `val` (**97.5%** clip bootstrap CI strictly `> 0`) with `≥ −0.3 mIoU` overall change.
    - The criterion passes if A **or** B passes; each endpoint uses a 97.5% CI (Bonferroni split of 5%) because two endpoints are tested.
