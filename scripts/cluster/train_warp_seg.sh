@@ -1,7 +1,7 @@
 #!/bin/bash
 #SBATCH --partition=3090
 #SBATCH --gres=gpu:1
-#SBATCH --cpus-per-task=8
+#SBATCH --cpus-per-task=4
 #SBATCH --mem=64G
 #SBATCH --time=24:00:00
 # One WarpDINOv3SegNet training run on 1x RTX 3090 (plan Task 4; docs/cluster.md, runbook in
@@ -47,6 +47,6 @@ if [[ -n "$EVAL_HEIGHTS" ]]; then
     EVAL_ARGS=(--eval-heights "${EVAL_HEIGHTS//:/,}")
 fi
 python -u -m scripts.train_warp_seg train --name "$NAME" --mode "$MODE" --heights "${HEIGHTS//:/,}" \
-    --cityscapes "$CS/cs" --cache-dir "$CS/npy" --run-dir "$RUN" --workers 8 \
+    --cityscapes "$CS/cs" --cache-dir "$CS/npy" --run-dir "$RUN" --workers "${SLURM_CPUS_PER_TASK:-4}" \
     "${EVAL_ARGS[@]}" ${EXTRA:-}
 echo JOB_OK
