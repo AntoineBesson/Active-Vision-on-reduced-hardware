@@ -28,6 +28,10 @@ module purge
 module load python/3.12.3
 unset PYTHONPATH
 source ~/avrh-venv/bin/activate
+# nodemm01/nodemm05 lack libbz2.so.1.0 (torchvision import fails there): a copy in ~/avrh_libs fixes it
+# (one-time on the gateway: mkdir -p ~/avrh_libs && cp -L /usr/lib64/libbz2.so.1* ~/avrh_libs/)
+[ -d "$HOME/avrh_libs" ] && export LD_LIBRARY_PATH="$HOME/avrh_libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+python -c "import bz2, torchvision" || { echo "torch/torchvision import failed on $(hostname)"; exit 1; }
 export HF_HUB_OFFLINE=1 PYTHONUNBUFFERED=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 
 CS=/tmp/avrh_ws_$SLURM_JOB_ID
