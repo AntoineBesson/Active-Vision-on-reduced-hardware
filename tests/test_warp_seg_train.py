@@ -214,8 +214,86 @@ def test_nan_in_tail_steps_raises_before_saving_ckpt(tmp_path):
     assert not (run / "weights.pt").exists()
 
 
-def test_w2_and_eomt_not_trainable_yet():
-    with pytest.raises(ValueError):
-        TrainConfig(name="x", mode="W2")
+def test_eomt_not_trainable_and_bad_loss():
     with pytest.raises(ValueError):
         TrainConfig(name="x", head="eomt")
+    with pytest.raises(ValueError):
+        TrainConfig(name="x", loss="focal")
+
+
+def test_alpha_ramp_and_density_reg():
+    from warp_seg.train import alpha_at, density_reg
+
+    cfg = TrainConfig(name="x", mode="W2")
+    assert alpha_at(0, cfg) == 0 and alpha_at(5, cfg) == 0 and alpha_at(12.5, cfg) == pytest.approx(0.5)
+    assert alpha_at(20, cfg) == 1 and alpha_at(100, cfg) == 1
+    ones = (torch.ones(2, 8), torch.ones(2, 16))
+    sm, en = density_reg(ones)
+    assert float(sm) == pytest.approx(0) and float(en) == pytest.approx(0, abs=1e-6)
+    peaked = (torch.tensor([[1.0, 1, 6, 1, 1, 1, 1, 1]]), torch.ones(1, 16))
+    sm, en = density_reg(peaked)
+    assert float(sm) > 0 and float(en) > 0
+
+
+def test_ohem_keeps_hard_pixels():
+    from warp_seg.train import ohem_ce
+
+    logits = torch.zeros(1, 2, 1, 4)
+    logits[0, 0, 0, :2] = 10  # two easy pixels for class 0
+    target = torch.tensor([[[0, 0, 1, 255]]])
+    full = torch.nn.functional.cross_entropy(logits, target, ignore_index=255)
+    hard = ohem_ce(logits, target, thresh=0.7, min_kept=1)
+    assert float(hard) > float(full)  # easy pixels dropped, ignored pixel never counted
+
+
+@pytest.mark.parametrize("variant", [["--mode", "W2"], ["--mode", "W2", "--no-geometry"],
+                                     ["--mode", "W2", "--loss", "ohem"], ["--mode", "W1"]])
+def test_task5_variants_train_and_eval(tmp_path, variant):
+    from scripts import train_warp_seg as tws
+
+    cs = tmp_path / "cs"
+    split = tmp_path / "split.json"
+    split.write_text(json.dumps({"train": ["aachen", "bochum"], "dev": ["zurich"]}))
+    _fake_cityscapes(cs, ["aachen", "bochum", "zurich"])
+    run = tmp_path / "run"
+    # alpha ramp compressed to the tiny run: hold 0 epochs so the warp is active from step 1
+    tws.main(["train", "--name", "v", "--depth", "2", "--heights", "32,48", "--batch", "2", "--frame-hw", "64,128",
+              "--no-pretrained", "--cityscapes", str(cs), "--split", str(split), "--run-dir", str(run),
+              "--workers", "0", "--eval-every", "0", "--epochs", "2", "--warmup-epochs", "1",
+              "--eval-heights", "32,48"] + variant)
+    assert (run / "weights.pt").exists() and (run / "dev_eval.json").exists()
+    logs = [json.loads(l) for l in (run / "log.jsonl").read_text().splitlines()]
+    assert all(np.isfinite(r["loss"]) for r in logs)
+    if "W2" in variant:
+        assert "alpha" in logs[-1] and "reg_ent" in logs[-1]
+
+
+def test_w2_gets_gradient_once_alpha_is_on():
+    from warp_seg.train import density_reg, frame_logits
+
+    torch.manual_seed(0)
+    m = WarpDINOv3SegNet(mode="W2", warp_hw=(32, 64), frame_hw=(64, 128), depth=2)
+    m.front.alpha.fill_(1.0)
+    x = torch.rand(2, 3, 64, 128)
+    y = torch.randint(0, 19, (2, 64, 128))
+    logits, w = frame_logits(m, x)
+    sm, en = density_reg(w.dens)
+    (torch.nn.functional.cross_entropy(logits, y) + sm + en).backward()
+    g = m.front.net[-1].weight.grad
+    assert g is not None and torch.isfinite(g).all() and g.abs().sum() > 0
+
+
+def test_gate1_cli_exit_code(tmp_path):
+    from scripts import train_warp_seg as tws
+
+    def write(d, vals):
+        d.mkdir()
+        (d / "dev_eval.json").write_text(json.dumps({"heights": {str(h): {"miou": v} for h, v in
+                                                                 zip((384, 416, 448, 512, 576), vals)}}))
+    write(tmp_path / "m", [66, 68, 69, 71, 72])
+    write(tmp_path / "s", [0, 0, 0, 71.5, 0])
+    write(tmp_path / "bad", [66, 68, 69, 69, 72])
+    tws.main(["gate1", "--multi", str(tmp_path / "m"), "--single", str(tmp_path / "s")])
+    with pytest.raises(SystemExit) as e:
+        tws.main(["gate1", "--multi", str(tmp_path / "bad"), "--single", str(tmp_path / "s")])
+    assert e.value.code == 3

@@ -79,6 +79,10 @@ class DINOv3SceneRoPE(nn.Module):
     def rope_table(self, coords: torch.Tensor) -> torch.Tensor:
         """``(N, 2)`` scene coordinates (``(y, x)``, ``[-1, 1]``) -> ``(N, 2 * head_dim)``
         concatenated ``[sin, cos]`` table in FP32, DINOv3's own formula."""
+        if coords.dim() == 3:  # per-sample coordinates (B, N, 2) -> (B, 1, N, 2 * head_dim)
+            b, n, _ = coords.shape
+            sin, cos = self.vit.rope._get_pos_embed_from_coords(coords.float().reshape(b * n, 2))
+            return torch.cat([sin, cos], dim=-1).reshape(b, 1, n, -1)
         sin, cos = self.vit.rope._get_pos_embed_from_coords(coords.float())
         return torch.cat([sin, cos], dim=-1)
 
@@ -97,7 +101,8 @@ class DINOv3SceneRoPE(nn.Module):
         b, ht, wt, d = x.shape
         x = x.reshape(b, ht * wt, d)
         if self.scale_proj is not None and token_log_scale is not None:
-            x = x + self.scale_proj(token_log_scale.to(x.dtype))[None]
+            sp = self.scale_proj(token_log_scale.to(x.dtype))
+            x = x + (sp if sp.dim() == 3 else sp[None])
         prefix = []
         if vit.cls_token is not None:
             prefix.append(vit.cls_token.expand(b, -1, -1))
@@ -112,9 +117,9 @@ class DINOv3SceneRoPE(nn.Module):
             if self.num_queries and i == first_q:
                 q = self.queries.to(x.dtype).expand(b, -1, -1)
                 x = torch.cat([x[:, : self.npt], q, x[:, self.npt:]], dim=1)
-                ident = rope.new_zeros(self.num_queries, rope.shape[-1])
-                ident[:, rope.shape[-1] // 2:] = 1.0  # sin 0, cos 1: no rotation
-                rope = torch.cat([ident, rope], dim=0)
+                ident = rope.new_zeros(*rope.shape[:-2], self.num_queries, rope.shape[-1])
+                ident[..., rope.shape[-1] // 2:] = 1.0  # sin 0, cos 1: no rotation
+                rope = torch.cat([ident, rope], dim=-2)
             x = blk(x, rope=rope)
             if (i + 1) in self.taps:
                 nq = self.num_queries if (self.num_queries and i >= first_q) else 0

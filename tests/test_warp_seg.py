@@ -158,10 +158,27 @@ def test_unwarp_logits_bf16_preserves_precision():
     assert (diffs > 0).all()
 
 
-def test_w2_rejects_batch_gt_1_and_extreme_negative_saliency():
+def test_w2_per_sample_warp_matches_single_and_extreme_negative_saliency():
+    torch.manual_seed(1)
     fe = WarpFrontEnd1D(FRAME, WARP).eval()
-    with pytest.raises(ValueError, match="batch size 1"):
-        fe(torch.rand(2, 3, *FRAME))
+    with torch.no_grad():
+        torch.nn.init.normal_(fe.net[-1].weight, std=0.5)  # a non-trivial, frame-dependent warp
+    frames = torch.rand(2, 3, *FRAME)
+    with torch.no_grad():
+        both = fe(frames)
+        one = [fe(frames[i:i + 1]) for i in range(2)]
+    assert not torch.allclose(one[0].grid[0], one[1].grid[0])  # each frame gets its own warp
+    for i in range(2):
+        assert torch.allclose(both.image[i], one[i].image[0], atol=1e-4)  # conv batching noise ~2e-5
+        assert torch.allclose(both.coords[i], one[i].coords, atol=1e-6)
+        assert torch.allclose(both.grid[0][i], one[i].grid[0], atol=1e-6)
+    m = WarpDINOv3SegNet(mode="W2", warp_hw=WARP, frame_hw=FRAME, depth=2).eval()
+    m.front.net.load_state_dict(fe.net.state_dict())
+    with torch.no_grad():
+        lb, _ = m.logits(frames)
+        l1 = torch.cat([m.logits(frames[i:i + 1])[0] for i in range(2)])
+    assert torch.allclose(lb, l1, atol=1e-4)
+    fe = WarpFrontEnd1D(FRAME, WARP).eval()
     # Extreme negative bias drives softplus to 0.0: densities must stay finite (no 0/0 NaN)
     with torch.no_grad():
         fe.net[-1].bias.fill_(-200.0)

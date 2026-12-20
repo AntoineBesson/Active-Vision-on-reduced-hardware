@@ -61,6 +61,8 @@ class WarpOut:
     coords: torch.Tensor
     token_log_scale: torch.Tensor
     grid: Optional[Tuple[torch.Tensor, torch.Tensor]]
+    #: W2 only: per-sample densities before clipping, ``(B, n_y)`` and ``(B, n_x)`` (regulariser input)
+    dens: Optional[Tuple[torch.Tensor, torch.Tensor]] = None
 
 
 # --------------------------------------------------------------------------- #
@@ -149,9 +151,11 @@ def unwarp_logits(logits: torch.Tensor, grid: Tuple[torch.Tensor, torch.Tensor])
     if logits.dtype == torch.bfloat16:
         logits = logits.float()
     b = logits.shape[0]
-    h, w = gy.numel(), gx.numel()
-    g = torch.stack([gx.to(logits.dtype).view(1, 1, w).expand(b, h, w),
-                     gy.to(logits.dtype).view(1, h, 1).expand(b, h, w)], dim=-1)
+    gy = gy.reshape(-1, gy.shape[-1]) if gy.dim() > 1 else gy.view(1, -1)  # (1 or B, H)
+    gx = gx.reshape(-1, gx.shape[-1]) if gx.dim() > 1 else gx.view(1, -1)
+    h, w = gy.shape[-1], gx.shape[-1]
+    g = torch.stack([gx.to(logits.dtype)[:, None, :].expand(b, h, w),
+                     gy.to(logits.dtype)[:, :, None].expand(b, h, w)], dim=-1)
     return F.grid_sample(logits, g, mode="bilinear", padding_mode="border", align_corners=False)
 
 
@@ -293,32 +297,46 @@ class WarpFrontEnd1D(_Geometry):
         nn.init.zeros_(self.net[-1].bias)
         self.register_buffer("alpha", torch.tensor(float(alpha)), persistent=True)
 
-    def densities(self, frame: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
-        if frame.shape[0] != 1:
-            raise ValueError(f"WarpFrontEnd1D currently supports batch size 1, got {frame.shape[0]} "
-                             f"(batched per-sample W2 lands in Task 5)")
+    def raw_densities(self, frame: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+        """Per-sample axis densities before clipping, mean 1: ``(B, h/16)`` and ``(B, w/16)``."""
         low = F.avg_pool2d(frame, kernel_size=8, stride=8)
-        sal = F.softplus(self.net(low).float()).mean(dim=(0, 1))  # (h/16, w/16)
+        sal = F.softplus(self.net(low).float()).mean(dim=1)  # (B, h/16, w/16)
         a = self.alpha.float()
-        my_ = sal.mean(dim=1)
-        mx_ = sal.mean(dim=0)
-        dy = (1.0 - a) + a * my_ / my_.mean().clamp(min=1e-6)
-        dx = (1.0 - a) + a * mx_ / mx_.mean().clamp(min=1e-6)
-        return (clip_axis_density(dy, self.d_min, self.d_max, self.rounds),
-                clip_axis_density(dx, self.d_min, self.d_max, self.rounds))
+        my_ = sal.mean(dim=2)
+        mx_ = sal.mean(dim=1)
+        dy = (1.0 - a) + a * my_ / my_.mean(dim=1, keepdim=True).clamp(min=1e-6)
+        dx = (1.0 - a) + a * mx_ / mx_.mean(dim=1, keepdim=True).clamp(min=1e-6)
+        return dy, dx
+
+    def densities(self, frame: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+        """Clipped per-sample densities ``(B, n_y)``, ``(B, n_x)``."""
+        dy, dx = self.raw_densities(frame)
+        return (torch.stack([clip_axis_density(d, self.d_min, self.d_max, self.rounds) for d in dy]),
+                torch.stack([clip_axis_density(d, self.d_min, self.d_max, self.rounds) for d in dx]))
 
     def forward(self, frame: torch.Tensor) -> WarpOut:
+        """One warp per sample. At batch 1 the geometry is unbatched (``coords`` ``(N, 2)``,
+        grid 1-D), as in Gate 0; at batch B it carries a leading batch dimension."""
         h_f, w_f = self.frame_hw
         h_w, w_w = self.warp_hw
-        dy, dx = self.densities(frame)
-        ey, _, lsy = axis_edges(dy, h_w)
-        ex, _, lsx = axis_edges(dx, w_w)
-        my = axis_matrix(ey, h_f, self.taps_y, frame.dtype)
-        mxt = axis_matrix(ex, w_f, self.taps_x, frame.dtype).t()
-        img = torch.matmul(torch.matmul(my, frame), mxt)
-        b = frame.shape[0]
-        ls = torch.stack([lsy.view(h_w, 1).expand(h_w, w_w), lsx.view(1, w_w).expand(h_w, w_w)], 0)
-        ls = ls.to(frame.dtype)[None].expand(b, -1, -1, -1)
         ht, wt = self.token_hw
-        return WarpOut(img, ls, _token_coords(dy, dx, ht, wt), _token_log_scale(lsy, lsx, ht, wt),
-                       (unwarp_axis(dy, h_f), unwarp_axis(dx, w_f)))
+        rdy, rdx = self.raw_densities(frame)
+        imgs, lss, crd, tls, gys, gxs = [], [], [], [], [], []
+        for i in range(frame.shape[0]):
+            dy = clip_axis_density(rdy[i], self.d_min, self.d_max, self.rounds)
+            dx = clip_axis_density(rdx[i], self.d_min, self.d_max, self.rounds)
+            ey, _, lsy = axis_edges(dy, h_w)
+            ex, _, lsx = axis_edges(dx, w_w)
+            my = axis_matrix(ey, h_f, self.taps_y, frame.dtype)
+            mxt = axis_matrix(ex, w_f, self.taps_x, frame.dtype).t()
+            imgs.append(torch.matmul(torch.matmul(my, frame[i]), mxt))
+            lss.append(torch.stack([lsy.view(h_w, 1).expand(h_w, w_w), lsx.view(1, w_w).expand(h_w, w_w)], 0))
+            crd.append(_token_coords(dy, dx, ht, wt))
+            tls.append(_token_log_scale(lsy, lsx, ht, wt))
+            gys.append(unwarp_axis(dy, h_f))
+            gxs.append(unwarp_axis(dx, w_f))
+        img = torch.stack(imgs)
+        ls = torch.stack(lss).to(frame.dtype)
+        if frame.shape[0] == 1:
+            return WarpOut(img, ls, crd[0], tls[0], (gys[0], gxs[0]), (rdy, rdx))
+        return WarpOut(img, ls, torch.stack(crd), torch.stack(tls), (torch.stack(gys), torch.stack(gxs)), (rdy, rdx))

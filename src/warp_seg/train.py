@@ -62,13 +62,25 @@ class TrainConfig:
     seed: int = 0
     pretrained: bool = True
     eval_every: int = 20  # epochs; dev mIoU at eval_height for monitoring (not a gate read)
+    # Task 5 (warps). W3 = W2 with geometry_aware False; W4 = W2 with loss "ohem".
+    geometry_aware: bool = True
+    loss: str = "ce"  # "ce" | "ohem"
+    ohem_thresh: float = 0.7
+    ohem_min_kept: int = 131072  # per batch (~1/128 of 8 frames)
+    alpha_hold_epochs: float = 5.0  # W2: alpha = 0 (identity warp) for these epochs ...
+    alpha_full_epoch: float = 20.0  # ... then linear to 1 at this epoch (guardrail 4)
+    front_lr_mult: float = 0.1  # W2 saliency net LR = lr_head x this
+    lam_smooth: float = 1.0  # W2: mean squared step of log density, both axes
+    lam_ent: float = 0.1  # W2: entropy deficit log(n) - H(density / sum), both axes
     eval_height: int = 512
     max_steps: Optional[int] = None  # smoke tests
     notes: Dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        if self.mode not in ("U", "W1"):
-            raise ValueError(f"mode {self.mode!r}: only U and W1 train in Task 4 (W2 comes with Task 5)")
+        if self.mode not in ("U", "W1", "W2"):
+            raise ValueError(f"mode {self.mode!r} not in U, W1, W2")
+        if self.loss not in ("ce", "ohem"):
+            raise ValueError(f"loss {self.loss!r} not in ce, ohem")
         if self.head not in ("fpn4", "fpn2"):
             raise ValueError(f"head {self.head!r}: eomt is not trainable with cross-entropy (use fpn4 or fpn2)")
         self.heights = [int(h) for h in self.heights]
@@ -103,6 +115,8 @@ def param_groups(model: nn.Module, cfg: TrainConfig) -> List[Dict[str, Any]]:
             else:  # patch_embed, cls_token, reg_token, pos/rope params
                 layer = 0
             lr = cfg.lr_backbone * cfg.layer_decay ** (depth - layer)
+        elif n.startswith("front."):  # W2 saliency net (guardrail 4: 0.1x LR)
+            lr = cfg.lr_head * cfg.front_lr_mult
         else:
             lr = cfg.lr_head
         no_wd = p.ndim <= 1 or n.endswith("_token") or ".gamma" in n
@@ -128,12 +142,46 @@ def height_for_step(heights: Sequence[int], seed: int, step: int) -> int:
     return int(heights[random.Random(seed * 1_000_003 + step).randrange(len(heights))])
 
 
-def frame_logits(model: nn.Module, frame: torch.Tensor) -> torch.Tensor:
-    """(B, C, H, W) logits on the frame grid: bilinear upsample for U, ``u1`` unwarp for W."""
+def frame_logits(model: nn.Module, frame: torch.Tensor):
+    """(B, C, H, W) logits on the frame grid (bilinear upsample for U, ``u1`` unwarp for W) and
+    the front end's output (its ``dens`` feeds the W2 regulariser)."""
     logits, w = model.logits(frame)
     if w.grid is None:
-        return F.interpolate(logits, size=frame.shape[-2:], mode="bilinear", align_corners=False)
-    return unwarp_logits(logits, w.grid)
+        return F.interpolate(logits, size=frame.shape[-2:], mode="bilinear", align_corners=False), w
+    return unwarp_logits(logits, w.grid), w
+
+
+def ohem_ce(logits: torch.Tensor, target: torch.Tensor, thresh: float = 0.7, min_kept: int = 131072,
+            ignore: int = IGNORE) -> torch.Tensor:
+    """OHEM cross-entropy: mean loss of the pixels whose target probability is at most
+    ``max(thresh, p_k)``, ``p_k`` the ``min_kept``-th smallest. Ignored pixels never count."""
+    ce = F.cross_entropy(logits, target, ignore_index=ignore, reduction="none")
+    ce_v = ce[target != ignore]
+    n = int(ce_v.numel())
+    if n == 0:
+        return logits.sum() * 0.0
+    p = torch.exp(-ce_v.detach())
+    k = min(int(min_kept), n)
+    kth = torch.kthvalue(p, k).values
+    return ce_v[p <= torch.clamp(kth, min=float(thresh))].mean()
+
+
+def density_reg(dens) -> Tuple[torch.Tensor, torch.Tensor]:
+    """W2 anti-collapse terms on per-sample densities ``((B, n_y), (B, n_x))``: smoothness (mean
+    squared step of the log density) and entropy deficit ``log n - H(d / sum d)`` (0 when uniform)."""
+    sm, en = 0.0, 0.0
+    for d in dens:
+        d = d.float().clamp(min=1e-6)
+        sm = sm + (torch.log(d).diff(dim=-1) ** 2).mean()
+        p = d / d.sum(dim=-1, keepdim=True)
+        en = en + (math.log(d.shape[-1]) + (p * torch.log(p)).sum(dim=-1)).mean()
+    return sm, en
+
+
+def alpha_at(epoch_f: float, cfg: "TrainConfig") -> float:
+    """W2 warm-up: 0 until ``alpha_hold_epochs``, then linear to 1 at ``alpha_full_epoch``."""
+    span = max(1e-6, cfg.alpha_full_epoch - cfg.alpha_hold_epochs)
+    return float(min(1.0, max(0.0, (epoch_f - cfg.alpha_hold_epochs) / span)))
 
 
 def _save_atomic(obj: Any, path: Path) -> None:
@@ -252,21 +300,37 @@ def run_training(cfg: TrainConfig, model: nn.Module, train_set, dev_set, out_dir
                 if tuple(x.shape[-2:]) != cfg.frame_hw:
                     raise ValueError(f"frames are {tuple(x.shape[-2:])}, the model expects {cfg.frame_hw}")
                 opt.zero_grad(set_to_none=True)
+                if cfg.mode == "W2":
+                    alpha = alpha_at(step / per_epoch, cfg)
+                    model.front.alpha.fill_(alpha)
                 with torch.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
-                    logits = frame_logits(model, x)
-                loss = F.cross_entropy(logits.float(), y, ignore_index=IGNORE)
+                    logits, wout = frame_logits(model, x)
+                if cfg.loss == "ohem":
+                    seg = ohem_ce(logits.float(), y, cfg.ohem_thresh, cfg.ohem_min_kept)
+                else:
+                    seg = F.cross_entropy(logits.float(), y, ignore_index=IGNORE)
+                loss = seg
+                if wout.dens is not None:
+                    r_sm, r_en = density_reg(wout.dens)
+                    loss = seg + cfg.lam_smooth * r_sm + cfg.lam_ent * r_en
                 loss.backward()
                 gn = torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.grad_clip)
                 opt.step()
                 loss_sum = loss_sum + loss.detach()  # stays on the GPU: no sync per step
                 n += 1
                 step += 1
-                if step % 50 == 0 or (cfg.max_steps is not None and step >= cfg.max_steps):
+                if step % 50 == 0 or i == per_epoch - 1 or (cfg.max_steps is not None and step >= cfg.max_steps):
                     if not torch.isfinite(loss_sum):
                         raise FloatingPointError(f"non-finite loss by step {step} (height {h})")
-                    rec = {"step": step, "epoch": epoch, "loss": float(loss.detach()), "grad_norm": float(gn), "height": h,
+                    rec = {"step": step, "epoch": epoch, "loss": float(loss.detach()), "seg_loss": float(seg.detach()),
+                           "grad_norm": float(gn), "height": h,
                            "lr_head": cfg.lr_head * f, "data_wait_s": round(wait, 2),
                            "elapsed_s": round(time.time() - t_start, 1)}
+                    if wout.dens is not None:
+                        dy, dx = (d.detach().float() for d in wout.dens)
+                        rec.update({"alpha": float(model.front.alpha), "reg_smooth": float(r_sm.detach()),
+                                    "reg_ent": float(r_en.detach()), "dy_max": float(dy.max()),
+                                    "dy_min": float(dy.min()), "dx_max": float(dx.max()), "dx_min": float(dx.min())})
                     if str(device).startswith("cuda"):
                         rec["max_mem_gib"] = round(torch.cuda.max_memory_allocated() / 2**30, 2)
                         rec["max_res_gib"] = round(torch.cuda.max_memory_reserved() / 2**30, 2)

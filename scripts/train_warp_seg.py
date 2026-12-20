@@ -36,7 +36,7 @@ def _ints(s: str):
 
 def _model(cfg: TrainConfig, checkpoint: str = None, pretrained: bool = None) -> WarpDINOv3SegNet:
     return WarpDINOv3SegNet(mode=cfg.mode, warp_hw=warp_hw(cfg.heights[0], cfg.frame_hw), frame_hw=cfg.frame_hw,
-                            head=cfg.head, depth=cfg.depth,
+                            head=cfg.head, depth=cfg.depth, geometry_aware=cfg.geometry_aware,
                             pretrained=cfg.pretrained if pretrained is None else pretrained,
                             checkpoint_path=checkpoint)
 
@@ -51,7 +51,9 @@ def cmd_train(a) -> None:
                       epochs=a.epochs, batch=a.batch, lr_backbone=a.lr_backbone, lr_head=a.lr_head,
                       layer_decay=a.layer_decay, weight_decay=a.weight_decay, warmup_epochs=a.warmup_epochs,
                       seed=a.seed, pretrained=not a.no_pretrained, eval_every=a.eval_every,
-                      max_steps=a.max_steps, frame_hw=tuple(_ints(a.frame_hw)))
+                      max_steps=a.max_steps, frame_hw=tuple(_ints(a.frame_hw)),
+                      geometry_aware=not a.no_geometry, loss=a.loss, lam_smooth=a.lam_smooth, lam_ent=a.lam_ent,
+                      notes={"variant": a.variant} if a.variant else {})
     cache = Path(a.cache_dir) if a.cache_dir else None
     train_set = CityscapesFine(a.cityscapes, split["train"], cache_dir=cache)
     dev_set = CityscapesFine(a.cityscapes, split["dev"], cache_dir=cache)
@@ -93,6 +95,8 @@ def cmd_gate1(a) -> None:
     if a.out:
         Path(a.out).write_text(text)
     print("GATE 1:", "PASS" if res["pass"] else "FAIL")
+    if not res["pass"]:
+        sys.exit(3)  # non-zero: Slurm jobs chained with --dependency=afterok never start
 
 
 def main(argv=None) -> None:
@@ -100,7 +104,13 @@ def main(argv=None) -> None:
     sub = p.add_subparsers(dest="cmd", required=True)
     t = sub.add_parser("train")
     t.add_argument("--name", required=True)
-    t.add_argument("--mode", default="U", choices=["U"], help="Task 4 trains U; W1/W2 land in Task 5")
+    t.add_argument("--mode", default="U", choices=["U", "W1", "W2"],
+                   help="U uniform; W1 static horizon prior (frontend.horizon_prior defaults); W2 learned warp")
+    t.add_argument("--no-geometry", action="store_true", help="W3: uniform RoPE, no log-scale inputs")
+    t.add_argument("--loss", default="ce", choices=["ce", "ohem"], help="W4: ohem")
+    t.add_argument("--lam-smooth", type=float, default=1.0)
+    t.add_argument("--lam-ent", type=float, default=0.1)
+    t.add_argument("--variant", default="", help="label recorded in run.json (W1..W4)")
     t.add_argument("--head", default="fpn4", choices=["fpn4", "fpn2"])
     t.add_argument("--depth", type=int, default=12)
     t.add_argument("--heights", default=",".join(map(str, HEIGHTS)), help="one value = single-height run")
