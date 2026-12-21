@@ -32,3 +32,19 @@ before Task 6.
 Antoine approved: the final model must beat the upper hull of ALL measured baselines at equal T4 latency
 (PIDNet-S/M/L, BiSeNetV2, DDRNet-23-slim/23, SCTNet-S/B, GCNet-S/M, RDRNet-S, DINOv3 ViT-S EoMT, SegFormer-B0/B2,
 5 input scales each), not only PIDNet-S and BiSeNetV2. D-FINE-seg stays reported, not gated. See the plan, section 8.
+
+## Task 6 settings, written 2026-12-21 before any Task 6 run
+Teacher: `facebook/mask2former-swin-large-cityscapes-semantic` (published val 83.3). Trained on Cityscapes `train`
+only: the authors' Swin-L config inherits `TRAIN: cityscapes_fine_sem_seg_train` and does not override it.
+- Cache (`scripts/cache_teacher.py`): whole 1024x2048 train frames, FP32, the teacher's own 1/4 grid, top 4 classes.
+  Mask2Former has no per-pixel logits; its semantic score, normalised over the 19 classes, is the probability, and
+  the log of that is used as the logit. Mass outside the top 4 is spread evenly over the other 15 classes.
+- Loss: CE + lam_kd x T^2 x KL(teacher_T || student_T), lam_kd = 1.0, T = 2.0. The T^2 factor is the standard one
+  (the plan did not state it). Mean over 1/4 cells that lie inside the frame and have no 255 pixel.
+- Same crop, scale and flip for image, labels and teacher; the teacher does not see the colour jitter. The random
+  numbers are the same as without distillation, so U-Distill and U see identical batches.
+- Decision (`scripts.train_warp_seg distill-gate`): keep only if U and W* both gain >= 0.5 dev mIoU at height 384.
+- Known limits: the teacher was trained on all 18 train cities, so (a) it has seen the 3 dev cities' labels, which
+  can make the dev gain look slightly better than it is, and (b) it fits its training images closely, so its
+  outputs there carry less extra information than on new images. Val is clean of both.
+- Open: if W* = W4 (OHEM, a loss ~15-19x larger), lam_kd = 1.0 is relatively weaker for it. Decide before that run.

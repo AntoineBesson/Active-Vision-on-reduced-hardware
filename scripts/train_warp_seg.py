@@ -26,6 +26,7 @@ sys.path.insert(0, str(ROOT / "src"))
 import torch  # noqa: E402
 
 from warp_seg.data import CityscapesFine, load_split  # noqa: E402
+from warp_seg.distill import distill_gate, load_manifest  # noqa: E402
 from warp_seg.model import WarpDINOv3SegNet  # noqa: E402
 from warp_seg.train import HEIGHTS, TrainConfig, evaluate, gate1, run_training, warp_hw  # noqa: E402
 
@@ -54,9 +55,11 @@ def cmd_train(a) -> None:
                       max_steps=a.max_steps, frame_hw=tuple(_ints(a.frame_hw)),
                       geometry_aware=not a.no_geometry, loss=a.loss, lam_smooth=a.lam_smooth, lam_ent=a.lam_ent,
                       alpha_hold_epochs=a.alpha_hold_epochs, alpha_full_epoch=a.alpha_full_epoch,
+                      lam_kd=a.lam_kd if a.teacher_cache else 0.0, kd_temp=a.kd_temp,
+                      teacher=load_manifest(a.teacher_cache)["weights_sha256"] if a.teacher_cache else "",
                       notes={"variant": a.variant} if a.variant else {})
     cache = Path(a.cache_dir) if a.cache_dir else None
-    train_set = CityscapesFine(a.cityscapes, split["train"], cache_dir=cache)
+    train_set = CityscapesFine(a.cityscapes, split["train"], cache_dir=cache, teacher_dir=a.teacher_cache)
     dev_set = CityscapesFine(a.cityscapes, split["dev"], cache_dir=cache)
     print(f"[train_warp_seg] {cfg.name}: {len(train_set)} train frames ({len(split['train'])} cities), "
           f"{len(dev_set)} dev frames ({', '.join(split['dev'])})", flush=True)
@@ -100,6 +103,16 @@ def cmd_gate1(a) -> None:
         sys.exit(3)  # non-zero: Slurm jobs chained with --dependency=afterok never start
 
 
+def cmd_distill_gate(a) -> None:
+    res = distill_gate(*(json.loads((Path(r) / "dev_eval.json").read_text())["heights"]
+                         for r in (a.u, a.u_distill, a.w, a.w_distill)))
+    text = json.dumps(res, indent=1)
+    print(text)
+    if a.out:
+        Path(a.out).write_text(text)
+    print("DISTILLATION:", "KEEP" if res["keep"] else "DROP")
+
+
 def main(argv=None) -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -134,6 +147,9 @@ def main(argv=None) -> None:
     t.add_argument("--cityscapes", required=True)
     t.add_argument("--cache-dir", default=None, help="decoded-array cache (e.g. on /tmp)")
     t.add_argument("--split", default=None)
+    t.add_argument("--teacher-cache", default=None, help="Task 6: distil from this scripts.cache_teacher folder")
+    t.add_argument("--lam-kd", type=float, default=1.0, help="used only with --teacher-cache (pre-registered 1.0)")
+    t.add_argument("--kd-temp", type=float, default=2.0, help="pre-registered 2.0")
     t.add_argument("--run-dir", required=True)
     t.add_argument("--workers", type=int, default=8)
     t.set_defaults(fn=cmd_train)
@@ -153,6 +169,11 @@ def main(argv=None) -> None:
     g.add_argument("--threshold", type=float, default=70.0)
     g.add_argument("--out", default=None)
     g.set_defaults(fn=cmd_gate1)
+    d = sub.add_parser("distill-gate", help="Task 6: keep distillation only if U and W* both gain >= 0.5 at 384")
+    for r in ("--u", "--u-distill", "--w", "--w-distill"):
+        d.add_argument(r, required=True, help="run dir with dev_eval.json")
+    d.add_argument("--out", default=None)
+    d.set_defaults(fn=cmd_distill_gate)
     a = p.parse_args(argv)
     a.fn(a)
 

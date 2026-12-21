@@ -28,6 +28,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from .data import IGNORE, augment_batch
+from .distill import kd_loss, warp_teacher
 from .frontend import unwarp_logits
 
 __all__ = ["TrainConfig", "param_groups", "lr_factor", "height_for_step", "frame_logits", "run_training",
@@ -76,6 +77,10 @@ class TrainConfig:
     # "ohem", whose loss is ~15-19x larger, so the penalty-to-loss ratio stays comparable.
     lam_smooth: Optional[float] = None
     lam_ent: Optional[float] = None
+    # Task 6: loss + lam_kd * T^2 KL(teacher || student); 0 = no distillation
+    lam_kd: float = 0.0
+    kd_temp: float = 2.0
+    teacher: str = ""  # sha256 of the teacher weights behind the cache
     eval_height: int = 512
     max_steps: Optional[int] = None  # smoke tests
     notes: Dict[str, str] = field(default_factory=dict)
@@ -93,6 +98,10 @@ class TrainConfig:
         self.lam_smooth, self.lam_ent = float(self.lam_smooth), float(self.lam_ent)
         if self.head not in ("fpn4", "fpn2"):
             raise ValueError(f"head {self.head!r}: eomt is not trainable with cross-entropy (use fpn4 or fpn2)")
+        if self.lam_kd < 0 or self.kd_temp <= 0:
+            raise ValueError(f"lam_kd {self.lam_kd} must be >= 0 and kd_temp {self.kd_temp} > 0")
+        if (self.lam_kd > 0) != bool(self.teacher):
+            raise ValueError("lam_kd > 0 and a teacher go together")
         self.heights = [int(h) for h in self.heights]
         if any(h % 16 for h in self.heights):
             raise ValueError(f"heights {self.heights} must be multiples of 16")
@@ -241,6 +250,11 @@ def evaluate(model: nn.Module, dataset, heights: Sequence[int], device: str, fra
     return out
 
 
+def _current_config(old: Dict[str, Any]) -> Dict[str, Any]:
+    """A saved run's config with the fields added since then at their defaults, so it can resume."""
+    return {**json.loads(json.dumps(asdict(TrainConfig(name="")))), **old}
+
+
 def run_training(cfg: TrainConfig, model: nn.Module, train_set, dev_set, out_dir: Path, device: str,
                  workers: int = 8, log: Callable[[str], None] = print) -> Dict[str, Any]:
     """Train ``model`` on ``train_set``; writes ``run.json``, ``log.jsonl``, ``ckpt_last.pt`` (each
@@ -253,7 +267,7 @@ def run_training(cfg: TrainConfig, model: nn.Module, train_set, dev_set, out_dir
     dev_cities = getattr(dev_set, "cities", None)
     if run_json.exists():
         prev = json.loads(run_json.read_text())
-        old = prev["config"]
+        old = _current_config(prev["config"])
         strip = lambda d: {k: v for k, v in d.items() if k not in ("max_steps", "notes")}  # noqa: E731
         if (strip(old) != strip(conf)
                 or prev.get("train_cities") != train_cities
@@ -266,6 +280,8 @@ def run_training(cfg: TrainConfig, model: nn.Module, train_set, dev_set, out_dir
         log(f"[train_warp_seg] {cfg.name}: already finished")
         return {"done": True}
 
+    if cfg.lam_kd > 0 and getattr(train_set, "teacher_dir", None) is None:
+        raise SystemExit("lam_kd > 0 needs a train set with a teacher cache")
     torch.manual_seed(cfg.seed)
     np.random.seed(cfg.seed)
     model = model.to(device)
@@ -301,7 +317,7 @@ def run_training(cfg: TrainConfig, model: nn.Module, train_set, dev_set, out_dir
             model.train()
             t_ep, wait, loss_sum, n = time.time(), 0.0, torch.zeros((), device=device), 0
             t_data = time.time()
-            for i, (img, lab) in enumerate(loader):
+            for i, (img, lab, *teach) in enumerate(loader):
                 if i >= per_epoch:
                     break
                 wait += time.time() - t_data
@@ -311,7 +327,7 @@ def run_training(cfg: TrainConfig, model: nn.Module, train_set, dev_set, out_dir
                 for g in opt.param_groups:
                     g["lr"] = g["base_lr"] * f
                 img, lab = img.to(device, non_blocking=True), lab.to(device, non_blocking=True)
-                x, y = augment_batch(img, lab, gen, cfg.zoom, cfg.flip, cfg.jitter)
+                x, y, theta = augment_batch(img, lab, gen, cfg.zoom, cfg.flip, cfg.jitter, return_theta=True)
                 if tuple(x.shape[-2:]) != cfg.frame_hw:
                     raise ValueError(f"frames are {tuple(x.shape[-2:])}, the model expects {cfg.frame_hw}")
                 opt.zero_grad(set_to_none=True)
@@ -328,6 +344,10 @@ def run_training(cfg: TrainConfig, model: nn.Module, train_set, dev_set, out_dir
                 if wout.dens is not None:
                     r_sm, r_en = density_reg(wout.dens)
                     loss = seg + cfg.lam_smooth * r_sm + cfg.lam_ent * r_en
+                if cfg.lam_kd > 0:
+                    probs, inside = warp_teacher(*(t.to(device, non_blocking=True) for t in teach), theta)
+                    kd = kd_loss(logits, probs, inside, y, cfg.kd_temp, IGNORE)
+                    loss = loss + cfg.lam_kd * kd
                 loss.backward()
                 gn = torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.grad_clip)
                 opt.step()
@@ -341,6 +361,8 @@ def run_training(cfg: TrainConfig, model: nn.Module, train_set, dev_set, out_dir
                            "grad_norm": float(gn), "height": h,
                            "lr_head": cfg.lr_head * f, "data_wait_s": round(wait, 2),
                            "elapsed_s": round(time.time() - t_start, 1)}
+                    if cfg.lam_kd > 0:
+                        rec["kd_loss"] = float(kd.detach())
                     if wout.dens is not None:
                         dy, dx = (d.detach().float() for d in wout.dens)
                         rec.update({"alpha": float(model.front.alpha), "reg_smooth": float(r_sm.detach()),
