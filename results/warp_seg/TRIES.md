@@ -118,3 +118,15 @@ Engine and FP32 PyTorch labels agree on >= 99.0% of pixels. W2's engine at 384 b
 stopped before 512, so W2 has no time. A second run shared the machine during part of PIDNet-S. The JSON files
 are in the Drive folder `avrh_envelope_t4_quick/first_check`. Engine builds took 145-300 s each.
 Reading: YOLO26n at full size (78.3 val) costs less than U at 384 (76.2 dev), in both engines.
+
+## Task 5, W1 (static horizon prior), 2026-12-21
+Job 1173722, 3090, 3.09 h, 160 epochs, finished normally. Dev mIoU (tubingen, weimar, zurich; 408 frames) by height:
+
+| height | 384 | 416 | 448 | 512 | 576 | 768 | 1024 |
+|---|---|---|---|---|---|---|---|
+| U-multi | 76.20 | 76.90 | 77.53 | 78.75 | 79.48 | 80.27 | 79.50 |
+| W1 | 76.98 | 77.53 | 78.45 | 79.02 | 79.59 | 79.94 | 79.34 |
+| W1 - U | +0.78 | +0.63 | +0.92 | +0.27 | +0.11 | -0.33 | -0.16 |
+
+W1 and U cost the same on the T4 (same network; the warp adds no work), so the gain at 384 is at equal latency.
+One seed each: differences of a few tenths are within run-to-run noise. W* is chosen once W2 and W4 are in.
