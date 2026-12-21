@@ -115,7 +115,11 @@ class WarpDINOv3SegNet(nn.Module):
         self.num_classes = int(num_classes)
         # geometry_aware=False is ablation W3: uniform RoPE, no log-scale inputs
         self.geometry_aware = bool(geometry_aware)
-        self._prior = prior
+        if mode == "W1":  # the static prior is part of the model: saved with the weights
+            dy, dx = prior if prior is not None else horizon_prior()
+            self.register_buffer("w1_prior_dy", torch.as_tensor(dy, dtype=torch.float32).clone())
+            self.register_buffer("w1_prior_dx", torch.as_tensor(dx, dtype=torch.float32).clone())
+            self.register_load_state_dict_post_hook(lambda module, keys: module._reset_fronts())
         self.front = self._make_front(self.warp_hw)
         if not self.geometry_aware:  # W3: the uniform grid's coordinates (FP32 inside UniformView)
             self.uniform_grid = UniformView(frame_hw, warp_hw)
@@ -156,9 +160,16 @@ class WarpDINOv3SegNet(nn.Module):
         if self.mode == "U":
             return UniformView(self.frame_hw, warp_hw)
         if self.mode == "W1":
-            dy, dx = self._prior if self._prior is not None else horizon_prior()
-            return StaticWarp(self.frame_hw, warp_hw, dy, dx)
+            return StaticWarp(self.frame_hw, warp_hw, self.w1_prior_dy.detach().float().cpu(),
+                              self.w1_prior_dx.detach().float().cpu()).to(self.w1_prior_dy.device)
         return WarpFrontEnd1D(self.frame_hw, warp_hw)
+
+    def _reset_fronts(self) -> None:
+        """Drop the cached front ends of other sizes (they are rebuilt on use) and, for W1, rebuild the
+        current one from the prior buffers: after a state-dict load or a BN fold the cache is stale."""
+        if self.mode == "W1":
+            self.front = self._make_front(self.warp_hw)
+        self._fronts = {self.warp_hw: (self.front, getattr(self, "uniform_grid", None))}
 
     def set_warp_hw(self, warp_hw: Tuple[int, int]) -> "WarpDINOv3SegNet":
         """Switch the warped (network input) size, keeping every learned weight.
@@ -226,6 +237,7 @@ class WarpDINOv3SegNet(nn.Module):
     def fuse_bn(self) -> "WarpDINOv3SegNet":
         """Fold the BatchNorms of the stem, decoder and saliency net (deployment form)."""
         fuse_conv_bn_sequential(self)
+        self._reset_fronts()  # other sizes' cached fronts would keep the unfused saliency net
         return self
 
     def describe(self) -> dict:

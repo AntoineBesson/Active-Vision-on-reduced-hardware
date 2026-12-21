@@ -256,3 +256,37 @@ def test_ignore_255_zero_grad():
     loss2.backward()
     assert torch.allclose(loss1.detach(), loss2.detach())
     assert torch.allclose(g1, m.front.net[-1].weight.grad)
+
+
+def test_w1_prior_saved_with_weights_and_restored():
+    from warp_seg.frontend import horizon_prior
+
+    dy, dx = horizon_prior(centre=0.3, gain=2.0)
+    a = WarpDINOv3SegNet(mode="W1", warp_hw=(32, 64), frame_hw=(64, 128), depth=2, prior=(dy, dx)).eval()
+    sd = a.state_dict()
+    assert torch.equal(sd["w1_prior_dy"], dy.float())
+    b = WarpDINOv3SegNet(mode="W1", warp_hw=(32, 64), frame_hw=(64, 128), depth=2).eval()  # default prior
+    b.set_warp_hw((48, 96))
+    b.load_state_dict(sd)
+    x = torch.rand(1, 3, 64, 128)
+    with torch.no_grad():
+        assert torch.allclose(a(x), b.set_warp_hw((32, 64))(x), atol=1e-5)
+        a.set_warp_hw((48, 96))
+        assert torch.allclose(a(x), b.set_warp_hw((48, 96))(x), atol=1e-5)  # other sizes use the loaded prior
+
+
+def test_fuse_bn_then_switch_height_uses_fused_front():
+    torch.manual_seed(0)
+    m = WarpDINOv3SegNet(mode="W2", warp_hw=(32, 64), frame_hw=(64, 128), depth=2).eval()
+    m.front.alpha.fill_(1.0)
+    with torch.no_grad():
+        m.front.net[-1].weight.normal_(0, 0.5)
+    m.set_warp_hw((48, 96))  # cache a second front before fusing
+    m.set_warp_hw((32, 64))
+    x = torch.rand(1, 3, 64, 128)
+    with torch.no_grad():
+        ref = m.set_warp_hw((48, 96))(x)
+        m.set_warp_hw((32, 64)).fuse_bn()
+        out = m.set_warp_hw((48, 96))(x)
+    n_bn = sum(isinstance(mod, torch.nn.BatchNorm2d) for mod in m.front.modules())
+    assert n_bn == 0 and torch.allclose(out, ref, atol=1e-4)
