@@ -268,6 +268,12 @@ def cmd_inspect(a: argparse.Namespace) -> None:
     text = meta.get("cfg") if isinstance(meta, dict) else None
     if isinstance(text, str):
         cfg = parse_config_text(text)
+        if a.spec_out and a.name:
+            out = Path(a.spec_out)
+            specs = json.loads(out.read_text()) if out.exists() else {}
+            specs[a.name] = cfg.get("model")
+            out.write_text(json.dumps(specs, indent=1, sort_keys=True, default=str) + "\n")
+            print(f"spec of {a.name} written to {out}")
         print("model spec from meta['cfg']:")
         print(json.dumps(cfg.get("model"), indent=1, default=str))
         tr = cfg.get("train_dataloader", {})
@@ -348,6 +354,9 @@ def main(argv: Optional[List[str]] = None) -> None:
     i = sub.add_parser("inspect", help="print a checkpoint's keys and its mmengine model spec")
     i.add_argument("checkpoint")
     i.add_argument("--keys", type=int, default=12)
+    i.add_argument("--name", default=None, help="model name, for --spec-out")
+    i.add_argument("--spec-out", default=None,
+                   help="add the parsed model spec to this JSON (configs/envelope_specs.json, used for T4 timing)")
     r = sub.add_parser("run", help="accuracy curves on official val")
     r.add_argument("--models", required=True)
     r.add_argument("--cityscapes", required=True, help="folder with leftImg8bit/val and gtFine/val")
