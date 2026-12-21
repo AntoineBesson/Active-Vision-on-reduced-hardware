@@ -463,7 +463,7 @@ def trt_case(part: str, size: float, frame: torch.Tensor, ext: Path, work: Path,
 
 
 def run_part(part: str, levels: List[str], quick: bool, telemetry, cfg, ext: Path, work: Path, engine_dir: Path,
-             gpu_key: str, max_live: int = 6) -> Dict[str, Any]:
+             gpu_key: str, max_live: int = 7) -> Dict[str, Any]:
     """Time one model: per level, its sizes and the anchors of that level in the same rounds."""
     torch.manual_seed(0)
     frame = torch.rand(1, 3, *FRAME, device="cuda").half()

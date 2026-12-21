@@ -21,7 +21,10 @@ FP16, from a 1024x2048 frame on the GPU to 1024x2048 labels. No dataset and no t
 **How to run**
 
 1. *Runtime -> Change runtime type -> T4 GPU*, then *Runtime -> Run all*, and accept the Google Drive request.
-2. If Colab stops, open the notebook again with the **same** `SESSION` and *Run all*: finished models are skipped.
+   `QUICK = True` is set: a short check on 6 models. Look at the table at the end: every row needs a PyTorch
+   **and** a TensorRT time, and no `check:` note. If not, stop and send back the zip.
+2. If it is fine, set `QUICK = False` and *Run all* again in the same runtime: that is session 1.
+   If Colab stops, open the notebook again with the **same** `SESSION` and *Run all*: finished models are skipped.
 3. When it prints `SESSION COMPLETE`, use *Runtime -> Disconnect and delete runtime*, set `SESSION = "env-s2"`,
    run again, then the same with `env-s3`. Later sessions reuse the TensorRT engines saved in Drive when Colab
    gives the same driver, so they are much shorter than the first.
@@ -30,8 +33,8 @@ Results are saved in Drive, in `avrh_envelope_t4/`.
 """),
     code(f"""
 SESSION = "env-s1"   # then "env-s2" and "env-s3", each in a new Colab session
-PARTS = "all"        # or some models only, e.g. "pidnet_s,yolo26n_sem,ours_U"
-QUICK = False        # True: 2 sizes and few iterations, to check that everything works (not for results)
+QUICK = True         # True: short check (6 models, 2 sizes, few iterations; not results). Then set it to False
+PARTS = "pidnet_s,sctnet_b_seg50,yolo26n_sem,efficientvit_seg_b0,ours_U,ours_W2" if QUICK else "all"
 BRANCH = "{BRANCH}"
 """),
     code("""
@@ -63,7 +66,7 @@ ln -sfn /content/ext/sam/segment_anything /content/ext/efficientvit/segment_anyt
 %%bash
 set -e
 cd /content/avrh
-pip install -q -e . timm transformers nvidia-ml-py pytest onnx onnxsim omegaconf loguru lightly-train 2>&1 | grep -iE "^error" || true
+pip install -q -e . timm transformers nvidia-ml-py pytest onnx onnxsim omegaconf hydra-core loguru faster-coco-eval lightly-train 2>&1 | grep -iE "^error" || true
 pip install -q --no-deps dfine-seg==0.9.2 ultralytics==8.4.251 2>&1 | grep -iE "^error" || true
 pip install -q --extra-index-url https://pypi.nvidia.com tensorrt-cu12-libs==10.13.3.9 tensorrt-cu12-bindings==10.13.3.9 tensorrt-cu12==10.13.3.9 2>&1 | grep -iE "^error" || true
 python - <<'PY'
@@ -104,7 +107,7 @@ print(f"\\nSESSION COMPLETE: {SESSION}" if not missing else f"\\nNOT COMPLETE, r
 import shutil
 from pathlib import Path
 R = Path("/content/envelope_results"); shutil.rmtree(R, ignore_errors=True); R.mkdir()
-for f in Path(OUT).glob("env-s*/*.json"):
+for f in [*Path(OUT).glob("env-s*/*.json"), *Path(OUT).glob("logs/*.log")]:
     (R / f.parent.name).mkdir(exist_ok=True); shutil.copy(f, R / f.parent.name / f.name)
 !python -m scripts.envelope_latency --report /content/envelope_results
 z = shutil.make_archive("/content/envelope_results", "zip", R)
