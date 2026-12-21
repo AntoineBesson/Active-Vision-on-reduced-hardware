@@ -226,6 +226,10 @@ class BaseDecodeHead(BaseModule):
         return self.conv_seg(feat)
 
 
+def _no_init(*args, **kwargs):  # mmcv weight initialisers: the checkpoint overwrites every weight
+    return None
+
+
 def _accuracy(*args, **kwargs):  # mmseg.models.losses.accuracy (training only)
     raise NotImplementedError("losses are not available in the mmseg stand-ins")
 
@@ -236,7 +240,9 @@ def _stand_ins(mmseg_root: Path) -> Iterator[_Registry]:
     the block. ``mmseg.models.utils`` is filled from the clone's own ``basic_block.py`` and
     ``ppm.py`` (whatever of them exists), run against the stand-ins."""
     registry = _Registry()
-    names = ["mmcv", "mmcv.cnn", "mmengine", "mmengine.model", "mmengine.model.utils", "mmseg", "mmseg.registry",
+    # mmcv.runner, mmcv.cnn.utils.weight_init and mmseg.models.builder: the mmcv 1.x names SCTNet's code uses
+    names = ["mmcv", "mmcv.cnn", "mmcv.cnn.utils", "mmcv.cnn.utils.weight_init", "mmcv.runner", "mmengine",
+             "mmengine.model", "mmengine.model.utils", "mmengine.runner", "mmseg", "mmseg.models.builder", "mmseg.registry",
              "mmseg.utils", "mmseg.models", "mmseg.models.utils", "mmseg.models.losses",
              "mmseg.models.decode_heads", "mmseg.models.decode_heads.decode_head"]
     saved = {n: sys.modules.get(n) for n in names}
@@ -244,6 +250,12 @@ def _stand_ins(mmseg_root: Path) -> Iterator[_Registry]:
     cnn = mods["mmcv.cnn"]
     cnn.ConvModule, cnn.build_norm_layer, cnn.build_activation_layer = ConvModule, build_norm_layer, build_activation_layer
     cnn.build_conv_layer = build_conv_layer
+    cnn.Conv2d = nn.Conv2d
+    for k in ("constant_init", "kaiming_init", "trunc_normal_init", "normal_init"):
+        setattr(mods["mmcv.cnn.utils.weight_init"], k, _no_init)
+    mods["mmcv.runner"].BaseModule = BaseModule
+    mods["mmengine.runner"].CheckpointLoader = None  # PIDNet's init_weights only
+    mods["mmseg.models.builder"].BACKBONES = mods["mmseg.models.builder"].HEADS = registry
     mods["mmengine.model"].BaseModule = BaseModule
     mods["mmengine.model"].Sequential = nn.Sequential
     mods["mmengine.model"].ModuleList = nn.ModuleList
@@ -255,7 +267,8 @@ def _stand_ins(mmseg_root: Path) -> Iterator[_Registry]:
     mu.resize = resize
     mods["mmseg.models.losses"].accuracy = _accuracy
     mods["mmseg.models.decode_heads.decode_head"].BaseDecodeHead = BaseDecodeHead
-    for parent, child in (("mmcv", "cnn"), ("mmengine", "model"), ("mmseg", "registry"), ("mmseg", "utils"),
+    for parent, child in (("mmcv", "runner"), ("mmcv.cnn", "utils"), ("mmcv.cnn.utils", "weight_init"),
+                          ("mmengine", "runner"), ("mmseg.models", "builder"), ("mmcv", "cnn"), ("mmengine", "model"), ("mmseg", "registry"), ("mmseg", "utils"),
                           ("mmseg", "models"), ("mmseg.models", "utils"), ("mmseg.models", "losses"),
                           ("mmseg.models", "decode_heads"), ("mmseg.models.decode_heads", "decode_head")):
         setattr(mods[parent], child, mods[f"{parent}.{child}"])
@@ -508,8 +521,8 @@ class MMSegBackbone(nn.Module):
         x = images.flip(1) if self.flip_channels else images
         x = pad_to_multiple(normalize(x, self._mean, self._std), self.size_divisor)
         out = self.decode_head(self.backbone(x))
-        if isinstance(out, (list, tuple)):  # heads that return several maps at eval: first is the main one
-            out = out[0]
+        if isinstance(out, (list, tuple)):  # several maps at eval: the first with one channel per class
+            out = next(o for o in out if o.shape[1] == self.num_classes)  # (SCTNet returns (features, logits))
         return out
 
     def describe(self) -> Dict[str, Any]:

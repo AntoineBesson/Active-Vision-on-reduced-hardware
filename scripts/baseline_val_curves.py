@@ -155,6 +155,17 @@ def build_dfine(entry: Mapping[str, Any], device: str):
     return make, {"type": f"dfine_seg_{entry['size']}", "class_permutation": perm}
 
 
+CITYSCAPES_RAW_IDS = (7, 8, 11, 12, 13, 17, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 31, 32, 33)  # of train ids 0-18
+
+
+def eomt_class_order(known: Sequence[int], names: Mapping[int, str]) -> List[int]:
+    """Internal index of each Cityscapes train id, for a model labelled with train ids or raw label ids."""
+    ids = next((t for t in (tuple(range(19)), CITYSCAPES_RAW_IDS) if sorted(known) == sorted(t)), None)
+    if ids is None or (names and [str(names[i]).lower() for i in ids] != list(CITYSCAPES_TRAIN_NAMES)):
+        raise ValueError(f"model classes {names or known} are not the 19 Cityscapes classes")
+    return [list(known).index(i) for i in ids]
+
+
 def build_eomt(entry: Mapping[str, Any], device: str):
     """LightlyTrain's DINOv3 EoMT. Native inference resizes the short side to its 1024 crop and
     averages square windows; at scale s the same is done on the s-downscaled frame (square windows
@@ -165,9 +176,7 @@ def build_eomt(entry: Mapping[str, Any], device: str):
     ids = model.internal_class_to_class.detach().cpu().tolist()
     names = getattr(model, "classes", {})
     known = ids[: len(names)] if names else ids
-    if sorted(known) != list(range(19)):
-        raise ValueError(f"{entry['name']}: model classes {names or known} are not the 19 Cityscapes train ids")
-    order = [known.index(c) for c in range(19)]  # internal index of each train id
+    order = eomt_class_order(known, names)  # internal index of each train id
     mean, std = model.image_normalize["mean"], model.image_normalize["std"]
     patch = int(model.backbone.patch_size)
 
