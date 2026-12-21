@@ -102,3 +102,19 @@ YOLO26m is the most accurate of the 25 at every input size (75.52 at 384x768; th
 non-square input, so it gets a PyTorch time only. Engine building is untested: TensorRT 10.13 refuses the P100 (SM 60).
 Fixed on the way: EfficientViT left FP32 tensors in its FP16 forward (upstream relies on autocast); normalisation
 constants made per frame blocked CUDA graphs for EoMT and EfficientViT.
+
+## T4 short check on Colab, 2026-12-21 (`--quick`: 2 rounds, 8 iterations; not final latency)
+Driver 580.82.07, PyTorch 2.14.1+cu130, TensorRT 10.13.3.9. Median ms, PyTorch FP16 / TensorRT FP16:
+
+| model | half size (ours: 384) | full size (ours: 512) |
+|---|---|---|
+| pidnet_s | 5.8 / 4.9 | 16.7 / 9.5 |
+| sctnet_b_seg50 | 9.4 / 6.4 | 28.0 / 15.1 |
+| yolo26n_sem | 4.1 / 3.8 | 9.0 / 6.6 |
+| efficientvit_seg_b0 | 4.7 / 4.1 | 12.9 / 7.3 |
+| ours_U | 13.2 / 9.4 | 24.8 / 17.0 |
+
+Engine and FP32 PyTorch labels agree on >= 99.0% of pixels. W2's engine at 384 built (0.998 agreement); the run was
+stopped before 512, so W2 has no time. A second run shared the machine during part of PIDNet-S. The JSON files were lost
+when Colab disconnected; these numbers were read off the screen. Engine builds took 145-300 s each.
+Reading: YOLO26n at full size (78.3 val) costs less than U at 384 (76.2 dev), in both engines.

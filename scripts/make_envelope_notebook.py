@@ -21,10 +21,9 @@ FP16, from a 1024x2048 frame on the GPU to 1024x2048 labels. No dataset and no t
 **How to run**
 
 1. *Runtime -> Change runtime type -> T4 GPU*, then *Runtime -> Run all*, and accept the Google Drive request.
-   `QUICK = True` is set: a short check on 6 models. Look at the table at the end: every row needs a PyTorch
-   **and** a TensorRT time, and no `check:` note. If not, stop and send back the zip.
-2. If it is fine, set `QUICK = False` and *Run all* again in the same runtime: that is session 1.
+2. The first session takes about 8-9 hours: TensorRT optimises every model and size once (about 4 minutes each).
    If Colab stops, open the notebook again with the **same** `SESSION` and *Run all*: finished models are skipped.
+   `QUICK = True` runs a short check on 6 models instead (not results).
 3. When it prints `SESSION COMPLETE`, use *Runtime -> Disconnect and delete runtime*, set `SESSION = "env-s2"`,
    run again, then the same with `env-s3`. Later sessions reuse the TensorRT engines saved in Drive when Colab
    gives the same driver, so they are much shorter than the first.
@@ -33,8 +32,13 @@ Results are saved in Drive, in `avrh_envelope_t4/`.
 """),
     code(f"""
 SESSION = "env-s1"   # then "env-s2" and "env-s3", each in a new Colab session
-QUICK = True         # True: short check (6 models, 2 sizes, few iterations; not results). Then set it to False
-PARTS = "pidnet_s,sctnet_b_seg50,yolo26n_sem,efficientvit_seg_b0,ours_U,ours_W2" if QUICK else "all"
+QUICK = False        # True: short check (6 models, 2 sizes, few iterations; not results)
+PARTS = "pidnet_s,sctnet_b_seg50,yolo26n_sem,efficientvit_seg_b0,ours_U,ours_W2" if QUICK else (
+    # every model, the ones that decide first
+    "yolo26n_sem,ours_U,ours_W2,yolo26s_sem,yolo26m_sem,sctnet_b_seg50,pidnet_s,ours_W1,efficientvit_seg_b2,dfine_s,"
+    "segformer_b2,efficientvit_seg_b1,efficientvit_seg_b0,dfine_n,ddrnet23,ddrnet23_slim,sctnet_s_seg50,pidnet_l,"
+    "pidnet_m,gcnet_m,gcnet_s,rdrnet_s_simple,bisenetv2,segformer_b0,eomt_dinov3_vits16,sctnet_b_seg75,"
+    "sctnet_b_seg100,sctnet_s_seg75")
 BRANCH = "{BRANCH}"
 """),
     code("""
