@@ -82,7 +82,23 @@ mIoU by input scale of the 1024x2048 frame; full data in `baselines_cityscapes_v
 | dfine_n | 59.70 | 67.69 | 72.87 | 77.82 | 78.00 |
 | dfine_s | 63.30 | 71.18 | 75.57 | 79.85 | 81.12 |
 | eomt_dinov3_vits16 | 57.43 | 66.68 | 72.16 | 77.59 | 78.67 |
+| yolo26n_sem | 57.09 | 67.05 | 71.48 | 76.62 | 78.26 |
+| yolo26s_sem | 65.05 | 72.69 | 76.42 | 79.44 | 80.80 |
+| yolo26m_sem | 69.03 | 75.52 | 78.80 | 81.55 | 82.02 |
+| efficientvit_seg_b0 | 50.81 | 62.39 | 67.66 | 73.57 | 75.37 |
+| efficientvit_seg_b1 | 60.79 | 68.71 | 73.47 | 78.36 | 80.24 |
+| efficientvit_seg_b2 | 62.66 | 71.24 | 75.14 | 79.79 | 81.75 |
 
 Loading failures fixed on the way: SCTNet's head returns (features, logits) and the adapter took the first map
 (caught before any score); PIDNet-M/L, EoMT class ids, D-FINE class spelling. T4 latency is not measured yet, so
 no hull and no comparison with our models can be drawn from this table.
+YOLO26m is the most accurate of the 25 at every input size (75.52 at 384x768; the best of the first 19, SCTNet-B, has
+72.37). Its published 82.0, and those of YOLO26 n/s (78.3 / 80.8), are reproduced; EfficientViT B0/B1/B2 come out 0.28 /
+0.31 / 0.32 below the published 75.65 / 80.55 / 82.07 (cause not looked for).
+
+## T4 envelope timing: conversion check, 2026-12-21 (P100, no latency result)
+`scripts/envelope_latency.py` with random weights at scales 0.5 and 1.0 (ours at 384 and 512). U, W1, W2 and 21 of the
+22 baseline architectures export to ONNX and pass TensorRT 10.13's parser. EoMT does not: its code refuses to export a
+non-square input, so it gets a PyTorch time only. Engine building is untested: TensorRT 10.13 refuses the P100 (SM 60).
+Fixed on the way: EfficientViT left FP32 tensors in its FP16 forward (upstream relies on autocast); normalisation
+constants made per frame blocked CUDA graphs for EoMT and EfficientViT.
