@@ -15,7 +15,7 @@ module load python/3.12.3
 unset PYTHONPATH
 source ~/avrh-base-venv/bin/activate
 [ -d "$HOME/avrh_libs" ] && export LD_LIBRARY_PATH="$HOME/avrh_libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-export HF_HUB_OFFLINE=1 PYTHONUNBUFFERED=1
+export HF_HUB_OFFLINE=1 PYTHONUNBUFFERED=1 YOLO_OFFLINE=true YOLO_AUTOINSTALL=false
 cd "${REPO:?}"
 git log --oneline -1
 if [[ -n "${SMOKE:-}" ]]; then

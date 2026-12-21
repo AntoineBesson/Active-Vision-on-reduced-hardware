@@ -34,6 +34,8 @@ Antoine approved: the final model must beat the upper hull of ALL measured basel
 5 input scales each), not only PIDNet-S and BiSeNetV2. D-FINE-seg stays reported, not gated. See the plan, section 8.
 TensorRT deployment check added 2026-12-21 (Antoine): final T4 sessions also time all models as TensorRT FP16
 engines; a Pareto/record claim needs the win under TensorRT as well. PyTorch FP16 stays the gate.
+Baseline set extended 2026-12-21 (Antoine, before any val read of our models): YOLO26-sem n/s/m and
+EfficientViT-Seg B0/B1/B2 join the hull of criterion 2.
 
 ## Task 6 settings, written 2026-12-21 before any Task 6 run
 Teacher: `facebook/mask2former-swin-large-cityscapes-semantic` (published val 83.3). Trained on Cityscapes `train`

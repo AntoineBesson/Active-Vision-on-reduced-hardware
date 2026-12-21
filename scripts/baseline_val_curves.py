@@ -27,6 +27,9 @@ Models file (JSON): ``{"models": [{"name": ..., "kind": ..., ...}, ...]}`` with 
 * ``segformer_b0`` .. ``segformer_b5``: ``weights`` = a Hugging Face hub id
   (``nvidia/segformer-b0-finetuned-cityscapes-1024-1024``) or a local directory; needs ``transformers``.
 * ``eomt``: ``checkpoint`` (LightlyTrain DINOv3 EoMT Cityscapes model); needs ``lightly-train``.
+* ``yolo_sem``: ``checkpoint`` (``yolo26{n,s,m}-sem.pt``); needs ``ultralytics``.
+* ``efficientvit``: ``repo`` (clone of mit-han-lab/efficientvit), ``model``
+  (``efficientvit-seg-b0-cityscapes`` ...), ``checkpoint``.
 * ``dfine``: ``size`` (n/s/m/...), ``checkpoint`` (``dfine_sem_<size>_cityscapes.pt``); needs
   ``pip install dfine-seg``. Built per input size (its encoder fixes the size).
 """
@@ -197,7 +200,59 @@ def build_eomt(entry: Mapping[str, Any], device: str):
     return make, {"type": "eomt_dinov3", "classes": names, "patch": patch}
 
 
-BUILDERS = {"mmseg": build_mmseg, "dfine": build_dfine, "eomt": build_eomt, "pidnet_s": build_ours,
+def _logits_predictor(net: torch.nn.Module, scale: float, mean=None, std=None, divisor: int = 32,
+                      take_first: bool = False) -> Callable[[torch.Tensor], torch.Tensor]:
+    """For nets that return logits at an unknown stride: pad the downscaled frame to ``divisor``,
+    bring the logits to the padded size, crop the padding, then upsample to the frame."""
+    from models.utils import normalize, pad_to_multiple
+
+    def fn(frame: torch.Tensor) -> torch.Tensor:
+        x = downscale(frame, scale)
+        h, w = x.shape[-2:]
+        if mean is not None:
+            x = normalize(x, mean, std)
+        xp = pad_to_multiple(x, divisor)
+        out = net(xp)
+        if isinstance(out, (list, tuple)) and take_first:
+            out = out[0]
+        logits = F.interpolate(out.float(), size=tuple(xp.shape[-2:]), mode="bilinear", align_corners=False)
+        logits = F.interpolate(logits[..., :h, :w], size=tuple(frame.shape[-2:]), mode="bilinear",
+                               align_corners=False)
+        return logits.argmax(1)[0]
+
+    return fn
+
+
+def build_yolo_sem(entry: Mapping[str, Any], device: str):
+    """Ultralytics YOLO26-sem (trained on Cityscapes train, its ``cityscapes.yaml``). Inputs are RGB
+    in [0, 1] without normalisation; the head returns logits at 1/8 in eval mode."""
+    from ultralytics import YOLO
+
+    net = YOLO(str(Path(entry["checkpoint"]).expanduser())).model.float().to(device).eval()
+    names = getattr(net, "names", {})
+    order = [str(names[i]).lower() for i in range(len(names))] if names else []
+    if order and order != list(CITYSCAPES_TRAIN_NAMES):
+        raise ValueError(f"{entry['name']}: class order {order} is not the Cityscapes train-id order")
+    return (lambda scale: _logits_predictor(net, scale, take_first=True)), {"type": "yolo_sem", "names": order}
+
+
+def build_efficientvit(entry: Mapping[str, Any], device: str):
+    """MIT EfficientViT-Seg (Apache-2.0), from a local clone of github.com/mit-han-lab/efficientvit
+    (``repo``); ImageNet mean/std as in its own Cityscapes evaluation."""
+    repo = str(Path(entry["repo"]).expanduser())
+    if repo not in sys.path:
+        sys.path.insert(0, repo)
+    from efficientvit.seg_model_zoo import create_efficientvit_seg_model
+
+    net = create_efficientvit_seg_model(entry["model"], pretrained=True,
+                                        weight_url=str(Path(entry["checkpoint"]).expanduser())).to(device).eval()
+    from models.utils import IMAGENET_MEAN, IMAGENET_STD
+
+    return (lambda scale: _logits_predictor(net, scale, IMAGENET_MEAN, IMAGENET_STD)), {
+        "type": f"efficientvit:{entry['model']}"}
+
+
+BUILDERS = {"mmseg": build_mmseg, "yolo_sem": build_yolo_sem, "efficientvit": build_efficientvit, "dfine": build_dfine, "eomt": build_eomt, "pidnet_s": build_ours,
             "pidnet_m": build_ours, "pidnet_l": build_ours, "bisenetv2": build_ours,
             **{f"segformer_b{i}": build_ours for i in range(6)}}
 
