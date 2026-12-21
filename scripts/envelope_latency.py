@@ -312,6 +312,14 @@ def export_onnx(core: nn.Module, inputs: Tuple[torch.Tensor, ...], path: Path) -
         torch.onnx.export(CastIn(core), tuple(inputs), str(path), input_names=names, output_names=["labels"],
                           opset_version=17, do_constant_folding=True, dynamo=False)
     model = onnx.load(str(path))
+    try:  # folds the shape arithmetic some models trace (TensorRT wants static resizes)
+        from onnxsim import simplify
+
+        simplified, ok = simplify(model)
+        model = simplified if ok else model
+    except Exception as e:
+        print(f"    onnxsim skipped: {type(e).__name__}: {str(e)[:120]}", flush=True)
+    onnx.save(model, str(path))
     used = {i for n in model.graph.node for i in n.input}
     keep = [i for i in model.graph.input if i.name in used]
     if len(keep) != len(model.graph.input):  # e.g. U ignores the grid: an unused input is an error for TensorRT
@@ -321,13 +329,13 @@ def export_onnx(core: nn.Module, inputs: Tuple[torch.Tensor, ...], path: Path) -
     return [i.name for i in keep]
 
 
-def build_engine(onnx_path: Path, engine_dir: Path, gpu_key: str) -> Tuple[bytes, Dict[str, Any]]:
+def build_engine(onnx_path: Path, engine_dir: Path, gpu_key: str, parse_only: bool = False) -> Tuple[bytes, Dict[str, Any]]:
     import tensorrt as trt
 
     digest = hashlib.sha256(onnx_path.read_bytes()).hexdigest()
     key = hashlib.sha256(f"{gpu_key}|{trt.__version__}|{digest}".encode()).hexdigest()[:20]
     cached = engine_dir / f"{key}.engine"
-    if cached.exists():
+    if cached.exists() and not parse_only:
         return cached.read_bytes(), {"engine_cached": True, "engine_key": key}
     t0 = time.time()
     logger = trt.Logger(trt.Logger.ERROR)
@@ -336,6 +344,8 @@ def build_engine(onnx_path: Path, engine_dir: Path, gpu_key: str) -> Tuple[bytes
     parser = trt.OnnxParser(network, logger)
     if not parser.parse(onnx_path.read_bytes()):
         raise RuntimeError("ONNX parse: " + "; ".join(str(parser.get_error(i)) for i in range(parser.num_errors))[:600])
+    if parse_only:
+        return b"", {"parse_s": round(time.time() - t0, 1)}
     cfg = builder.create_builder_config()
     cfg.set_flag(trt.BuilderFlag.FP16)
     blob = builder.build_serialized_network(network, cfg)
@@ -409,7 +419,7 @@ def torch_case(part: str, size: float, frame: torch.Tensor, ext: Path) -> Tuple[
 
 
 def trt_case(part: str, size: float, frame: torch.Tensor, ext: Path, work: Path, engine_dir: Path,
-             gpu_key: str) -> Tuple[Callable, Dict[str, Any]]:
+             gpu_key: str, parse_only: bool = False) -> Tuple[Optional[Callable], Dict[str, Any]]:
     from eval.gpu_timing import cuda_graph
 
     torch.manual_seed(0)  # same random weights in every session: same ONNX file, so the engine cache is found
@@ -430,10 +440,12 @@ def trt_case(part: str, size: float, frame: torch.Tensor, ext: Path, work: Path,
     gc.collect()
     torch.cuda.empty_cache()
     try:
-        blob, info = build_engine(onnx_path, engine_dir, gpu_key)
+        blob, info = build_engine(onnx_path, engine_dir, gpu_key, parse_only)
     finally:
         onnx_path.unlink(missing_ok=True)
     rec.update(info)
+    if parse_only:
+        return None, {**rec, "level": "parsed"}
     engine = Engine(blob, {n: fed[int(n[2:])] for n in names})
 
     def run():
@@ -469,8 +481,9 @@ def run_part(part: str, levels: List[str], quick: bool, telemetry, cfg, ext: Pat
                 try:
                     args = (name, float(size), frame, ext)
                     run, rec = (torch_case(*args) if level == "torch" else
-                                trt_case(*args, work, engine_dir, gpu_key))
-                    configs[key] = run
+                                trt_case(*args, work, engine_dir, gpu_key, parse_only=level == "parse"))
+                    if run is not None:
+                        configs[key] = run
                 except Exception as e:
                     rec = {"model": name, "size": float(size), "error": f"{type(e).__name__}: {str(e)[:600]}"}
                     traceback.print_exc(limit=-3)
@@ -478,15 +491,16 @@ def run_part(part: str, levels: List[str], quick: bool, telemetry, cfg, ext: Pat
                 records[key] = rec
                 print(f"  {key:<34} {rec.get('error') or rec['level']} {rec.get('label_agreement', '')} ({time.time() - t0:.0f} s)", flush=True)
 
-            for a in ANCHORS:
+            for a in ANCHORS if level != "parse" else ():
                 add(a, f"anchor/{level}/{a}#{sub}")
             while todo:
                 case = todo.pop(0)
                 add(case, f"{level}/{case}")
                 if len(configs) >= max_live or torch.cuda.memory_reserved() > 0.6 * total:
                     break
-            for name, t in _interleaved(configs, cfg["rounds"], cfg["iters"], cfg["warmup"], telemetry,
-                                        cfg["round_warmup"]).items():
+            timed = {} if not configs else _interleaved(configs, cfg["rounds"], cfg["iters"], cfg["warmup"], telemetry,
+                                        cfg["round_warmup"])
+            for name, t in timed.items():
                 records[name].update({"timing": t, "median_ms": t["cuda_event"]["median_ms"],
                                       "p95_ms": t["cuda_event"]["p95_ms"]})
                 print(f"    {name:<34} {records[name]['median_ms']:8.2f} ms", flush=True)
@@ -519,7 +533,9 @@ def report(parts: List[Dict[str, Any]]) -> str:
                 ms[k].setdefault(r["backend"], []).append(r["median_ms"])
                 if r["level"] == "eager":
                     notes.setdefault(k, set()).add("PyTorch eager")
-            else:
+                if r.get("label_agreement", 1.0) < 0.95:
+                    notes.setdefault(k, set()).add(f"check: engine agrees on {100 * r['label_agreement']:.0f}% of pixels")
+            elif r.get("level") != "parsed":
                 notes.setdefault(k, set()).add(f"no {r['backend']}: {r.get('error', '?')[:80]}")
     order = {n: i for i, n in enumerate(all_parts())}
     lines = [f"sessions: {', '.join(sorted({p['session'] for p in parts}))}; GPU: "
@@ -536,7 +552,8 @@ def main(argv: Optional[List[str]] = None) -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--session", default="dev")
     p.add_argument("--parts", default="all", help="comma-separated models, or 'all'")
-    p.add_argument("--levels", default="torch,trt")
+    p.add_argument("--levels", default="torch,trt",
+                   help="torch, trt; 'parse' = export and TensorRT's parser only, no engine (GPUs TensorRT refuses)")
     p.add_argument("--out", default=str(REPO_ROOT / "experiments" / "warp_seg" / "envelope_t4"))
     p.add_argument("--ext", default="~/avrh_ext", help="folder with the GCNet, SCTNet and efficientvit clones")
     p.add_argument("--engine-dir", default=None, help="engine cache (default: <out>/engines)")
@@ -563,7 +580,7 @@ def main(argv: Optional[List[str]] = None) -> None:
     if a.strict_t4 and "T4" not in str(env.get("gpu")):
         raise SystemExit(f"--strict-t4: got {env.get('gpu')}")
     levels = a.levels.split(",")
-    if "trt" in levels:
+    if "trt" in levels or "parse" in levels:
         import tensorrt
 
         env["tensorrt"] = tensorrt.__version__
