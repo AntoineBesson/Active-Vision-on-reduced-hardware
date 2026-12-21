@@ -66,9 +66,16 @@ class Core(nn.Module):
     """Small image -> labels: network, logits to the frame size, argmax."""
 
     def __init__(self, net: nn.Module, logits: Callable[[torch.Tensor], torch.Tensor], align_corners: bool = False,
-                 stride: Optional[int] = None):
+                 stride: Optional[int] = None, mean=None, std=None):
         super().__init__()
+        # buffers, not constants made per frame: a CPU-to-GPU copy in the forward blocks CUDA-graph capture
+        if mean is not None:
+            self.register_buffer("mean", torch.tensor(mean, dtype=torch.float32).view(1, 3, 1, 1), persistent=False)
+            self.register_buffer("std", torch.tensor(std, dtype=torch.float32).view(1, 3, 1, 1), persistent=False)
         self.net, self._logits, self.align_corners, self.stride = net, logits, align_corners, stride
+
+    def norm(self, x: torch.Tensor) -> torch.Tensor:
+        return (x - self.mean) / self.std
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         logits = self._logits(x)
@@ -159,7 +166,7 @@ def _deployed(core: Core, fold: Callable[[], None], in_hw: Tuple[int, int], tol:
 
 
 def _baseline_core(e: Mapping[str, Any], in_hw: Tuple[int, int], ext: Path) -> Core:
-    from models.utils import IMAGENET_MEAN, IMAGENET_STD, normalize
+    from models.utils import IMAGENET_MEAN, IMAGENET_STD
 
     kind = e["kind"]
     if kind == "mmseg":
@@ -198,8 +205,9 @@ def _baseline_core(e: Mapping[str, Any], in_hw: Tuple[int, int], ext: Path) -> C
         local = Path(e["checkpoint"]).expanduser()
         net = lightly_train.load_model(str(local) if local.exists() else "dinov3/vits16-eomt-cityscapes",
                                        device="cpu").eval()
-        mean, std = net.image_normalize["mean"], net.image_normalize["std"]
-        return Core(net, lambda x: net._forward_logits(normalize(x, mean, std)))
+        core = Core(net, lambda x: net._forward_logits(core.norm(x)), mean=net.image_normalize["mean"],
+                    std=net.image_normalize["std"])
+        return core
     if kind == "yolo_sem":
         from ultralytics import YOLO
 
@@ -219,7 +227,7 @@ def _baseline_core(e: Mapping[str, Any], in_hw: Tuple[int, int], ext: Path) -> C
         from efficientvit.seg_model_zoo import create_efficientvit_seg_model
 
         net = create_efficientvit_seg_model(e["model"], pretrained=False).eval()
-        core = Core(net, lambda x: core.net(normalize(x, IMAGENET_MEAN, IMAGENET_STD)))
+        core = Core(net, lambda x: core.net(core.norm(x)), mean=IMAGENET_MEAN, std=IMAGENET_STD)
 
         def fold():
             core.net = fold_bn(net)
