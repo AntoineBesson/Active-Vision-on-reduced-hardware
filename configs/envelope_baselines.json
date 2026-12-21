@@ -117,6 +117,42 @@
    "name": "segformer_b2",
    "kind": "segformer_b2",
    "weights": "nvidia/segformer-b2-finetuned-cityscapes-1024-1024"
+  },
+  {
+   "name": "yolo26n_sem",
+   "kind": "yolo_sem",
+   "checkpoint": "~/avrh_data/weights/yolo26n-sem.pt"
+  },
+  {
+   "name": "yolo26s_sem",
+   "kind": "yolo_sem",
+   "checkpoint": "~/avrh_data/weights/yolo26s-sem.pt"
+  },
+  {
+   "name": "yolo26m_sem",
+   "kind": "yolo_sem",
+   "checkpoint": "~/avrh_data/weights/yolo26m-sem.pt"
+  },
+  {
+   "name": "efficientvit_seg_b0",
+   "kind": "efficientvit",
+   "repo": "~/avrh_ext/efficientvit",
+   "model": "efficientvit-seg-b0-cityscapes",
+   "checkpoint": "~/avrh_data/weights/efficientvit_seg_b0_cityscapes.pt"
+  },
+  {
+   "name": "efficientvit_seg_b1",
+   "kind": "efficientvit",
+   "repo": "~/avrh_ext/efficientvit",
+   "model": "efficientvit-seg-b1-cityscapes",
+   "checkpoint": "~/avrh_data/weights/efficientvit_seg_b1_cityscapes.pt"
+  },
+  {
+   "name": "efficientvit_seg_b2",
+   "kind": "efficientvit",
+   "repo": "~/avrh_ext/efficientvit",
+   "model": "efficientvit-seg-b2-cityscapes",
+   "checkpoint": "~/avrh_data/weights/efficientvit_seg_b2_cityscapes.pt"
   }
  ]
 }
