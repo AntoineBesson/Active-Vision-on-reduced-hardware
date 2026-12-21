@@ -24,6 +24,9 @@ Models file (JSON): ``{"models": [{"name": ..., "kind": ..., ...}, ...]}`` with 
   mmcv/mmengine (``models.mmseg_compat``); needs no mmcv install.
 * ``pidnet_s`` / ``pidnet_m`` / ``pidnet_l`` / ``bisenetv2``: our ports (``models.registry``),
   ``weights`` (+ ``mean``/``std`` for BiSeNetV2 as in its baseline config).
+* ``segformer_b0`` .. ``segformer_b5``: ``weights`` = a Hugging Face hub id
+  (``nvidia/segformer-b0-finetuned-cityscapes-1024-1024``) or a local directory; needs ``transformers``.
+* ``eomt``: ``checkpoint`` (LightlyTrain DINOv3 EoMT Cityscapes model); needs ``lightly-train``.
 * ``dfine``: ``size`` (n/s/m/...), ``checkpoint`` (``dfine_sem_<size>_cityscapes.pt``); needs
   ``pip install dfine-seg``. Built per input size (its encoder fixes the size).
 """
@@ -99,8 +102,9 @@ def build_mmseg(entry: Mapping[str, Any], device: str):
 def build_ours(entry: Mapping[str, Any], device: str):
     from models.registry import build_backbone, describe_backbone
 
-    spec = {"type": entry["kind"], "num_classes": 19, "weights": str(Path(entry["weights"]).expanduser()),
-            "strict": True}
+    w = str(entry["weights"])
+    weights = str(Path(w).expanduser()) if (w.startswith(("/", "~", ".")) or Path(w).exists()) else w  # or a hub id
+    spec = {"type": entry["kind"], "num_classes": 19, "weights": weights, "strict": True}
     for k in ("mean", "std", "sha256"):
         if k in entry:
             spec[k] = entry[k]
@@ -151,8 +155,42 @@ def build_dfine(entry: Mapping[str, Any], device: str):
     return make, {"type": f"dfine_seg_{entry['size']}", "class_permutation": perm}
 
 
-BUILDERS = {"mmseg": build_mmseg, "dfine": build_dfine, "pidnet_s": build_ours, "pidnet_m": build_ours,
-            "pidnet_l": build_ours, "bisenetv2": build_ours}
+def build_eomt(entry: Mapping[str, Any], device: str):
+    """LightlyTrain's DINOv3 EoMT. Native inference resizes the short side to its 1024 crop and
+    averages square windows; at scale s the same is done on the s-downscaled frame (square windows
+    of side s * 1024), so every scale is the model's own tiling at a smaller resolution."""
+    import lightly_train
+
+    model = lightly_train.load_model(str(Path(entry["checkpoint"]).expanduser()), device=device).eval()
+    ids = model.internal_class_to_class.detach().cpu().tolist()
+    names = getattr(model, "classes", {})
+    known = ids[: len(names)] if names else ids
+    if sorted(known) != list(range(19)):
+        raise ValueError(f"{entry['name']}: model classes {names or known} are not the 19 Cityscapes train ids")
+    order = [known.index(c) for c in range(19)]  # internal index of each train id
+    mean, std = model.image_normalize["mean"], model.image_normalize["std"]
+    patch = int(model.backbone.patch_size)
+
+    def make(scale: float):
+        def fn(frame: torch.Tensor) -> torch.Tensor:
+            from models.utils import normalize
+
+            x = downscale(frame, scale)
+            if x.shape[-2] % patch or x.shape[-1] % patch:
+                raise ValueError(f"{entry['name']}: input {tuple(x.shape[-2:])} not a multiple of {patch}")
+            p = next(model.parameters())
+            logits = model._forward_logits(normalize(x.to(p.dtype), mean, std))[:, order].float()
+            logits = F.interpolate(logits, size=tuple(frame.shape[-2:]), mode="bilinear", align_corners=False)
+            return logits.argmax(1)[0]
+
+        return fn
+
+    return make, {"type": "eomt_dinov3", "classes": names, "patch": patch}
+
+
+BUILDERS = {"mmseg": build_mmseg, "dfine": build_dfine, "eomt": build_eomt, "pidnet_s": build_ours,
+            "pidnet_m": build_ours, "pidnet_l": build_ours, "bisenetv2": build_ours,
+            **{f"segformer_b{i}": build_ours for i in range(6)}}
 
 
 # --------------------------------------------------------------------------------------------
