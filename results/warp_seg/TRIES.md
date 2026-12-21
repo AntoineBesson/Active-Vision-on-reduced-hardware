@@ -115,6 +115,6 @@ Driver 580.82.07, PyTorch 2.14.1+cu130, TensorRT 10.13.3.9. Median ms, PyTorch F
 | ours_U | 13.2 / 9.4 | 24.8 / 17.0 |
 
 Engine and FP32 PyTorch labels agree on >= 99.0% of pixels. W2's engine at 384 built (0.998 agreement); the run was
-stopped before 512, so W2 has no time. A second run shared the machine during part of PIDNet-S. The JSON files were lost
-when Colab disconnected; these numbers were read off the screen. Engine builds took 145-300 s each.
+stopped before 512, so W2 has no time. A second run shared the machine during part of PIDNet-S. The JSON files
+are in the Drive folder `avrh_envelope_t4_quick/first_check`. Engine builds took 145-300 s each.
 Reading: YOLO26n at full size (78.3 val) costs less than U at 384 (76.2 dev), in both engines.
