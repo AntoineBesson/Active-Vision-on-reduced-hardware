@@ -51,7 +51,8 @@ class BaseModule(nn.Module):
 
     def __init__(self, init_cfg: Any = None):
         super().__init__()
-        self.init_cfg = init_cfg
+        # SCTNet reads init_cfg.type in its constructor; "Pretrained" leads to the no-op init_weights below
+        self.init_cfg = types.SimpleNamespace(type="Pretrained") if init_cfg is None else init_cfg
 
     def init_weights(self) -> None:  # weights come from the checkpoint
         pass

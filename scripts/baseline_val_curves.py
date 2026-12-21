@@ -123,7 +123,7 @@ def build_dfine(entry: Mapping[str, Any], device: str):
     names = meta.get("label_to_name") if isinstance(meta, Mapping) else None
     perm: Optional[List[int]] = None
     if names:
-        order = [str(names[k] if not isinstance(names, list) else k).lower() for k in
+        order = [str(names[k] if not isinstance(names, list) else k).lower().replace("-", " ") for k in
                  (sorted(names, key=int) if isinstance(names, Mapping) else names)]
         if order != list(CITYSCAPES_TRAIN_NAMES):
             idx = {n: i for i, n in enumerate(order)}
