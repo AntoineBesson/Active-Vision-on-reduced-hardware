@@ -1,0 +1,25 @@
+# Method 10 gate 1, train_all (400 clips, 4 chunk files per model), scored on the school cluster 2026-11-29.
+# Transcribed from the score stdout; gate1_train_all.json (full report) is on the laptop in results/method10/.
+# Full-frame curve check vs Methods 7/8: max |diff| 0.000 mIoU points for both models.
+
+== pidnet_s (s=0.5; key 6.34 ms, fresh 4.70 ms): gate 1 PASSES ['N/K2', 'N/K3']
+  H0 K=2: 5.52 ms, mIoU 67.78 (FF 67.94), envelope 65.84, delta +1.94 [+0.95, +2.62]; moving recall 46.6, vs envelope +3.3 [+2.6, +4.0]
+  H0 K=3: 5.24 ms, mIoU 67.39 (FF 67.94), envelope 64.98, delta +2.41 [+1.42, +3.39]; moving recall 46.4, vs envelope +4.5 [+3.8, +5.2]
+  H0 K=4: 5.11 ms, mIoU 66.97 (FF 67.94), envelope 64.54, delta +2.42 [+1.40, +3.50]; moving recall 46.2, vs envelope +5.1 [+4.4, +5.7]
+  H0 K=5: 5.02 ms, mIoU 66.49 (FF 67.94), envelope 64.28, delta +2.20 [+1.15, +3.33]; moving recall 46.0, vs envelope +5.3 [+4.7, +6.0]
+  N  K=2: 5.52 ms, mIoU 67.41 (FF 67.94), envelope 65.84, delta +1.57 [+0.58, +2.25]; moving recall 46.5, vs envelope +3.2 [+2.5, +3.9]
+  N  K=3: 5.24 ms, mIoU 66.36 (FF 67.94), envelope 64.98, delta +1.39 [+0.37, +2.39]; moving recall 46.1, vs envelope +4.3 [+3.6, +4.9]
+  N  K=4: 5.11 ms, mIoU 65.24 (FF 67.94), envelope 64.54, delta +0.70 [-0.36, +1.84]; moving recall 45.7, vs envelope +4.6 [+3.9, +5.3]
+  N  K=5: 5.02 ms, mIoU 64.10 (FF 67.94), envelope 64.28, delta -0.19 [-1.30, +1.08]; moving recall 45.3, vs envelope +4.6 [+3.9, +5.3]
+     stale-k mIoU: {'H0': {'k1': 67.62, 'k2': 66.61, 'k3': 65.7, 'k4': 64.59}, 'N': {'k1': 66.88, 'k2': 64.3, 'k3': 61.93, 'k4': 59.64}}
+
+== bisenetv2 (s=0.5; key 9.02 ms, fresh 6.90 ms): gate 1 FAILS
+  H0 K=2: 7.96 ms, mIoU 70.50 (FF 70.55), envelope 70.46, delta +0.04 [-0.99, +0.80]; moving recall 53.3, vs envelope -0.0 [-0.6, +0.6]
+  H0 K=3: 7.61 ms, mIoU 70.31 (FF 70.55), envelope 69.72, delta +0.58 [-0.43, +1.15]; moving recall 53.2, vs envelope +1.2 [+0.6, +1.9]
+  H0 K=4: 7.43 ms, mIoU 70.06 (FF 70.55), envelope 69.49, delta +0.57 [-0.41, +1.11]; moving recall 53.1, vs envelope +1.8 [+1.2, +2.5]
+  H0 K=5: 7.32 ms, mIoU 69.80 (FF 70.55), envelope 69.34, delta +0.46 [-0.47, +1.03]; moving recall 53.0, vs envelope +2.2 [+1.6, +2.8]
+  N  K=2: 7.96 ms, mIoU 70.35 (FF 70.55), envelope 70.46, delta -0.11 [-1.12, +0.66]; moving recall 53.3, vs envelope -0.1 [-0.7, +0.6]
+  N  K=3: 7.61 ms, mIoU 69.85 (FF 70.55), envelope 69.72, delta +0.13 [-0.87, +0.71]; moving recall 53.1, vs envelope +1.1 [+0.5, +1.8]
+  N  K=4: 7.43 ms, mIoU 69.20 (FF 70.55), envelope 69.49, delta -0.29 [-1.25, +0.30]; moving recall 52.9, vs envelope +1.7 [+1.0, +2.3]
+  N  K=5: 7.32 ms, mIoU 68.49 (FF 70.55), envelope 69.34, delta -0.86 [-1.78, -0.23]; moving recall 52.7, vs envelope +1.9 [+1.3, +2.5]
+     stale-k mIoU: {'H0': {'k1': 70.46, 'k2': 69.91, 'k3': 69.32, 'k4': 68.77}, 'N': {'k1': 70.16, 'k2': 68.86, 'k3': 67.24, 'k4': 65.67}}
