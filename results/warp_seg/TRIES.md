@@ -13,6 +13,17 @@ Same recipe as U (multi-height 384-576, 160 epochs, batch 8, AdamW, layer decay 
   + 0.1 x entropy deficit (log n - H), both axes, on the unclipped densities.
 - W3: W2 with geometry_aware = False (uniform RoPE, no log-scale inputs).
 - W4: W2 with OHEM cross-entropy (thresh 0.7, min_kept 131072 pixels per batch).
+
+### Amendment 2026-12-21, before any Task 5 run (jobs held, none started)
+After an external review of 3a4b61e: the regulariser weights above (1.0 smoothness, 0.1 entropy) would tax a
+2.1x horizon warp by 0.0172 (r_sm 0.0031, r_en 0.140 on `horizon_prior()`), about 30% of U-multi's late CE
+(~0.055), so W2/W3 would be held near uniform. New weights, set relative to each loss's scale:
+- W2, W3 (CE): 0.1 x smoothness + 0.01 x entropy deficit (0.0017 for the same warp).
+- W4 (OHEM, whose loss is ~15-19x the CE late in training): 1.0 x smoothness + 0.1 x entropy deficit, so the
+  penalty-to-loss ratio is about the same as W2's and W4 - W2 measures OHEM, not the penalty.
+OHEM now skips the k-th value search when at least min_kept pixels are at or below 0.7 (same result, faster),
+and NaN losses fail the step instead of being masked out.
+
 Choice of W* (plan Task 5): highest dev mIoU minus latency-matched U at the primary operating point (height
 384; U's curve interpolated at W*'s measured T4 latency from Gate 0: U/W1 13.7 ms, W2 14.5 ms). Recorded here
 before Task 6.

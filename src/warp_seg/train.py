@@ -70,8 +70,12 @@ class TrainConfig:
     alpha_hold_epochs: float = 5.0  # W2: alpha = 0 (identity warp) for these epochs ...
     alpha_full_epoch: float = 20.0  # ... then linear to 1 at this epoch (guardrail 4)
     front_lr_mult: float = 0.1  # W2 saliency net LR = lr_head x this
-    lam_smooth: float = 1.0  # W2: mean squared step of log density, both axes
-    lam_ent: float = 0.1  # W2: entropy deficit log(n) - H(density / sum), both axes
+    # W2 regulariser weights: mean squared step of log density, and entropy deficit
+    # log(n) - H(density / sum), both axes. None = default for the loss: (0.1, 0.01) with
+    # "ce" (~3% of the late-training CE of ~0.055 for a 2.1x horizon warp), and 10x that with
+    # "ohem", whose loss is ~15-19x larger, so the penalty-to-loss ratio stays comparable.
+    lam_smooth: Optional[float] = None
+    lam_ent: Optional[float] = None
     eval_height: int = 512
     max_steps: Optional[int] = None  # smoke tests
     notes: Dict[str, str] = field(default_factory=dict)
@@ -81,6 +85,12 @@ class TrainConfig:
             raise ValueError(f"mode {self.mode!r} not in U, W1, W2")
         if self.loss not in ("ce", "ohem"):
             raise ValueError(f"loss {self.loss!r} not in ce, ohem")
+        scale = 10.0 if self.loss == "ohem" else 1.0
+        if self.lam_smooth is None:
+            self.lam_smooth = 0.1 * scale
+        if self.lam_ent is None:
+            self.lam_ent = 0.01 * scale
+        self.lam_smooth, self.lam_ent = float(self.lam_smooth), float(self.lam_ent)
         if self.head not in ("fpn4", "fpn2"):
             raise ValueError(f"head {self.head!r}: eomt is not trainable with cross-entropy (use fpn4 or fpn2)")
         self.heights = [int(h) for h in self.heights]
@@ -160,10 +170,15 @@ def ohem_ce(logits: torch.Tensor, target: torch.Tensor, thresh: float = 0.7, min
     n = int(ce_v.numel())
     if n == 0:
         return logits.sum() * 0.0
+    if not bool(torch.isfinite(ce_v.detach()).all()):
+        return ce_v.mean()  # NaN/inf propagates: the step's finiteness check fails fast
     p = torch.exp(-ce_v.detach())
     k = min(int(min_kept), n)
+    mask = p <= float(thresh)
+    if int(mask.sum()) >= k:  # the usual case: enough hard pixels, no k-th value needed
+        return ce_v[mask].mean()
     kth = torch.kthvalue(p, k).values
-    return ce_v[p <= torch.clamp(kth, min=float(thresh))].mean()
+    return ce_v[p <= kth].mean()
 
 
 def density_reg(dens) -> Tuple[torch.Tensor, torch.Tensor]:

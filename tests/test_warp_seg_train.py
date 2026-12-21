@@ -246,6 +246,22 @@ def test_ohem_keeps_hard_pixels():
     assert float(hard) > float(full)  # easy pixels dropped, ignored pixel never counted
 
 
+def test_ohem_fast_path_matches_kthvalue_and_nan_propagates():
+    from warp_seg.train import ohem_ce
+
+    torch.manual_seed(0)
+    logits = torch.randn(2, 19, 16, 32) * 3
+    target = torch.randint(0, 19, (2, 16, 32))
+    ce = torch.nn.functional.cross_entropy(logits, target, reduction="none").flatten()
+    p = torch.exp(-ce)
+    for k in (8, 64, int((p <= 0.7).sum()) + 50):  # fast path, fast path, kthvalue fallback
+        kth = torch.kthvalue(p, min(k, p.numel())).values
+        ref = ce[p <= torch.clamp(kth, min=0.7)].mean()
+        assert float(ohem_ce(logits, target, 0.7, k)) == pytest.approx(float(ref), rel=1e-6)
+    logits[0, :, 0, 0] = float("nan")
+    assert not torch.isfinite(ohem_ce(logits, target, 0.7, 8))
+
+
 @pytest.mark.parametrize("variant", [["--mode", "W2"], ["--mode", "W2", "--no-geometry"],
                                      ["--mode", "W2", "--loss", "ohem"], ["--mode", "W1"]])
 def test_task5_variants_train_and_eval(tmp_path, variant):
@@ -260,12 +276,16 @@ def test_task5_variants_train_and_eval(tmp_path, variant):
     tws.main(["train", "--name", "v", "--depth", "2", "--heights", "32,48", "--batch", "2", "--frame-hw", "64,128",
               "--no-pretrained", "--cityscapes", str(cs), "--split", str(split), "--run-dir", str(run),
               "--workers", "0", "--eval-every", "0", "--epochs", "2", "--warmup-epochs", "1",
-              "--eval-heights", "32,48"] + variant)
+              "--eval-heights", "32,48", "--alpha-hold-epochs", "0", "--alpha-full-epoch", "1"] + variant)
     assert (run / "weights.pt").exists() and (run / "dev_eval.json").exists()
     logs = [json.loads(l) for l in (run / "log.jsonl").read_text().splitlines()]
     assert all(np.isfinite(r["loss"]) for r in logs)
     if "W2" in variant:
-        assert "alpha" in logs[-1] and "reg_ent" in logs[-1]
+        assert logs[-1]["alpha"] > 0.0 and "reg_ent" in logs[-1]
+        assert logs[-1]["dy_max"] > 1.0 or logs[-1]["dx_max"] > 1.0  # the warp left the identity
+        run_cfg = json.loads((run / "run.json").read_text())["config"]
+        lam = (1.0, 0.1) if "ohem" in variant else (0.1, 0.01)
+        assert (run_cfg["lam_smooth"], run_cfg["lam_ent"]) == pytest.approx(lam)
 
 
 def test_w2_gets_gradient_once_alpha_is_on():

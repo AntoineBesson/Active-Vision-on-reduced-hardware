@@ -53,6 +53,7 @@ def cmd_train(a) -> None:
                       seed=a.seed, pretrained=not a.no_pretrained, eval_every=a.eval_every,
                       max_steps=a.max_steps, frame_hw=tuple(_ints(a.frame_hw)),
                       geometry_aware=not a.no_geometry, loss=a.loss, lam_smooth=a.lam_smooth, lam_ent=a.lam_ent,
+                      alpha_hold_epochs=a.alpha_hold_epochs, alpha_full_epoch=a.alpha_full_epoch,
                       notes={"variant": a.variant} if a.variant else {})
     cache = Path(a.cache_dir) if a.cache_dir else None
     train_set = CityscapesFine(a.cityscapes, split["train"], cache_dir=cache)
@@ -108,8 +109,10 @@ def main(argv=None) -> None:
                    help="U uniform; W1 static horizon prior (frontend.horizon_prior defaults); W2 learned warp")
     t.add_argument("--no-geometry", action="store_true", help="W3: uniform RoPE, no log-scale inputs")
     t.add_argument("--loss", default="ce", choices=["ce", "ohem"], help="W4: ohem")
-    t.add_argument("--lam-smooth", type=float, default=1.0)
-    t.add_argument("--lam-ent", type=float, default=0.1)
+    t.add_argument("--lam-smooth", type=float, default=None, help="default 0.1 (ce) / 1.0 (ohem)")
+    t.add_argument("--lam-ent", type=float, default=None, help="default 0.01 (ce) / 0.1 (ohem)")
+    t.add_argument("--alpha-hold-epochs", type=float, default=5.0, help="W2: identity warp for these epochs")
+    t.add_argument("--alpha-full-epoch", type=float, default=20.0, help="W2: alpha reaches 1 here")
     t.add_argument("--variant", default="", help="label recorded in run.json (W1..W4)")
     t.add_argument("--head", default="fpn4", choices=["fpn4", "fpn2"])
     t.add_argument("--depth", type=int, default=12)
