@@ -32,3 +32,5 @@ before Task 6.
 Antoine approved: the final model must beat the upper hull of ALL measured baselines at equal T4 latency
 (PIDNet-S/M/L, BiSeNetV2, DDRNet-23-slim/23, SCTNet-S/B, GCNet-S/M, RDRNet-S, DINOv3 ViT-S EoMT, SegFormer-B0/B2,
 5 input scales each), not only PIDNet-S and BiSeNetV2. D-FINE-seg stays reported, not gated. See the plan, section 8.
+TensorRT deployment check added 2026-12-21 (Antoine): final T4 sessions also time all models as TensorRT FP16
+engines; a Pareto/record claim needs the win under TensorRT as well. PyTorch FP16 stays the gate.
