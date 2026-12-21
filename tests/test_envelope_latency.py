@@ -62,3 +62,21 @@ def test_report_medians_and_labels():
     text = el.report([part("s1", 17.0, ok), part("s2", 19.0, ok), part("s3", 18.0, {"error": "ONNX parse: x"})])
     row = next(line for line in text.splitlines() if line.startswith("pidnet_s"))
     assert "18.00" in row and "8.00" in row and "no trt: ONNX parse" in row and "99" not in row
+
+
+def test_folding_that_changes_the_output_is_refused():
+    net = torch.nn.Sequential(torch.nn.Conv2d(3, 19, 1), torch.nn.SyncBatchNorm(19)).eval()
+    el._plain_bn(net)
+    assert type(net[1]) is torch.nn.BatchNorm2d
+    core = el.Core(net, lambda x: core.net(x))
+
+    def good():
+        core.net = el.fold_bn(net)
+
+    assert el._deployed(core, good, (32, 64)).fold_error < 1e-5 and el.count_bn(core) == 0
+
+    def bad():
+        core.net = torch.nn.Conv2d(3, 19, 1)
+
+    with pytest.raises(RuntimeError, match="folding changed"):
+        el._deployed(core, bad, (32, 64))

@@ -444,14 +444,17 @@ def load_mmseg_model(mmseg_root: Union[str, Path], spec: Mapping[str, Any]) -> T
 
 
 def switch_to_deploy(model: nn.Module) -> int:
-    """Call ``switch_to_deploy()`` on every submodule that has one (GCNet / RDRNet reparameterise
-    their multi-path blocks into single convolutions). Returns how many were switched."""
+    """Merge multi-path blocks into single convolutions (GCNet, RDRNet), in place. Only the outermost
+    ``switch_to_deploy()`` on each path is called: upstream's versions already merge their inner blocks, and
+    calling those again fails. Returns how many were switched."""
     n = 0
-    for m in list(model.modules()):
-        fn = getattr(m, "switch_to_deploy", None)
-        if callable(fn) and m is not model:
+    for child in list(model.children()):
+        fn = getattr(child, "switch_to_deploy", None)
+        if callable(fn):
             fn()
             n += 1
+        else:
+            n += switch_to_deploy(child)
     return n
 
 

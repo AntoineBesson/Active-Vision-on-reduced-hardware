@@ -130,6 +130,34 @@ def sizes(part: str, quick: bool = False) -> Tuple[float, ...]:
     return (0.5, 1.0) if quick else SCALES
 
 
+def _plain_bn(module: nn.Module) -> nn.Module:
+    """SyncBatchNorm -> BatchNorm2d (same maths on one GPU), so that it can be folded and counted."""
+    for name, child in list(module.named_children()):
+        if isinstance(child, nn.SyncBatchNorm):
+            bn = nn.BatchNorm2d(child.num_features, eps=child.eps, momentum=child.momentum, affine=child.affine,
+                                track_running_stats=child.track_running_stats)
+            bn.load_state_dict(child.state_dict())
+            setattr(module, name, bn.eval())
+        else:
+            _plain_bn(child)
+    return module
+
+
+def _deployed(core: Core, fold: Callable[[], None], in_hw: Tuple[int, int], tol: float = 2e-3) -> Core:
+    """Run ``fold`` (deployment form: merged paths, folded BatchNorms) and check that the logits did not change:
+    tracing a module can silently drop a branch, which would time a different network."""
+    x = torch.rand(1, 3, *in_hw)
+    with torch.no_grad():
+        before = core._logits(x)
+        fold()
+        after = core._logits(x)
+    err = float((before - after).abs().max() / before.abs().max().clamp(min=1e-6))
+    if before.shape != after.shape or not err < tol:
+        raise RuntimeError(f"folding changed the logits (relative error {err:.1e})")
+    core.fold_error = err
+    return core
+
+
 def _baseline_core(e: Mapping[str, Any], in_hw: Tuple[int, int], ext: Path) -> Core:
     from models.utils import IMAGENET_MEAN, IMAGENET_STD, normalize
 
@@ -138,44 +166,73 @@ def _baseline_core(e: Mapping[str, Any], in_hw: Tuple[int, int], ext: Path) -> C
         from models.mmseg_compat import MMSegBackbone, switch_to_deploy
 
         root = ext / e["root"].split("avrh_ext/", 1)[1]
-        net = MMSegBackbone.from_spec(root, json.loads(SPECS_FILE.read_text())[e["name"]]).eval()
-        switch_to_deploy(net)
-        net.backbone, net.decode_head = fold_bn(net.backbone), fold_bn(net.decode_head)
-        return Core(net, net, net.align_corners, net.output_stride)
+        net = _plain_bn(MMSegBackbone.from_spec(root, json.loads(SPECS_FILE.read_text())[e["name"]]).eval())
+
+        def fold():
+            switch_to_deploy(net)
+            net.backbone = fold_bn(net.backbone)
+            for name, child in list(net.decode_head.named_children()):  # the head itself tests its input's type,
+                if any(isinstance(m, nn.BatchNorm2d) for m in child.modules()) and not isinstance(child, nn.BatchNorm2d):
+                    setattr(net.decode_head, name, fold_bn(child))  # which tracing would freeze: fold its children
+            head = net.decode_head
+            if type(head).__name__ == "SCTHead":  # conv1 -> bn2, two plain children of the head
+                from torch.nn.utils.fusion import fuse_conv_bn_eval
+
+                head.conv1, head.bn2 = fuse_conv_bn_eval(head.conv1, head.bn2), nn.Identity()
+
+        return _deployed(Core(net, net, net.align_corners, net.output_stride), fold, (256, 512))
     if kind == "dfine":
         from dfine_seg.model.dfine import build_model
 
         net = build_model(e["size"], 19, False, "cpu", img_size=list(in_hw), task="sem_seg").eval()
-        net.deploy()
-        net = fold_bn(net)
-        return Core(net, lambda x: net(x)["sem_seg_logits"])
+        core = Core(net, lambda x: core.net(x)["sem_seg_logits"])
+
+        def fold():
+            net.deploy()
+            core.net = fold_bn(net)
+
+        return _deployed(core, fold, in_hw)
     if kind == "eomt":
         import lightly_train
 
-        net = lightly_train.load_model("dinov3/vits16-eomt-cityscapes", device="cpu").eval()
+        local = Path(e["checkpoint"]).expanduser()
+        net = lightly_train.load_model(str(local) if local.exists() else "dinov3/vits16-eomt-cityscapes",
+                                       device="cpu").eval()
         mean, std = net.image_normalize["mean"], net.image_normalize["std"]
         return Core(net, lambda x: net._forward_logits(normalize(x, mean, std)))
     if kind == "yolo_sem":
         from ultralytics import YOLO
 
         net = YOLO(Path(e["checkpoint"]).name).model.float().eval()
-        net = net.fuse(verbose=False)
         for p in net.parameters():
             p.requires_grad_(False)
-        return Core(net, lambda x: _first(net(x)))
+        core = Core(net, lambda x: _first(core.net(x)))
+
+        def fold():
+            core.net = net.fuse(verbose=False)
+
+        return _deployed(core, fold, (256, 512))
     if kind == "efficientvit":
         repo = str(ext / "efficientvit")
         if repo not in sys.path:
             sys.path.insert(0, repo)
         from efficientvit.seg_model_zoo import create_efficientvit_seg_model
 
-        net = fold_bn(create_efficientvit_seg_model(e["model"], pretrained=False).eval())
-        return Core(net, lambda x: net(normalize(x, IMAGENET_MEAN, IMAGENET_STD)))
+        net = create_efficientvit_seg_model(e["model"], pretrained=False).eval()
+        core = Core(net, lambda x: core.net(normalize(x, IMAGENET_MEAN, IMAGENET_STD)))
+
+        def fold():
+            core.net = fold_bn(net)
+
+        return _deployed(core, fold, (256, 512))
     from models.registry import build_backbone  # our ports: PIDNet-S, BiSeNetV2, SegFormer
 
     net = build_backbone({"type": kind, "allow_random_init": True}).eval()
-    net.net = fold_bn(net.net)
-    return Core(net, net, net.align_corners, net.output_stride)
+
+    def fold():
+        net.net = fold_bn(net.net)
+
+    return _deployed(Core(net, net, net.align_corners, net.output_stride), fold, (256, 512))
 
 
 def _move_plain_tensors(net: nn.Module, like: torch.Tensor) -> None:
@@ -214,7 +271,7 @@ def build(part: str, size: float, device: str, dtype: torch.dtype, ext: Path):
 
     params = {id(p): p.numel() for p in core.parameters()}
     return pre, core, {"model": part, "size": size, "input_hw": list(in_hw), "params_m": sum(params.values()) / 1e6,
-                       "bn_left": count_bn(core)}
+                       "bn_left": count_bn(core), "fold_error": getattr(core, "fold_error", None)}
 
 
 # --------------------------------------------------------------------------- #
