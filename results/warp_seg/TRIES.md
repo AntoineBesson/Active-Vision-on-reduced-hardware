@@ -50,3 +50,37 @@ only: the authors' Swin-L config inherits `TRAIN: cityscapes_fine_sem_seg_train`
   can make the dev gain look slightly better than it is, and (b) it fits its training images closely, so its
   outputs there carry less extra information than on new images. Val is clean of both.
 - Open: if W* = W4 (OHEM, a loss ~15-19x larger), lam_kd = 1.0 is relatively weaker for it. Decide before that run.
+
+## Task 6 teacher cache and U-Distill, 2026-12-21
+Cache done (jobs 1175264-1175267, P100, ~19 min each): 2,975 images, 2.4 GB, teacher train mIoU ~90.6 (its own
+training images). 50-step W2 run with the cache on a P100: works, KD term 10.0 against CE 2.7 at step 50.
+U-Distill queued on a 3090 (job 1175319, commit e3eca6e), U-multi's settings plus the cache.
+
+## Baseline curves on official val, 2026-12-21 (accuracy only, FP32, P100)
+mIoU by input scale of the 1024x2048 frame; full data in `baselines_cityscapes_val.json`. No model of ours was run.
+
+| model | 0.25 | 0.375 | 0.5 | 0.75 | 1.0 |
+|---|---|---|---|---|---|
+| pidnet_s | 53.53 | 62.83 | 70.01 | 77.14 | 78.76 |
+| bisenetv2 | 60.13 | 67.85 | 71.80 | 75.04 | 74.95 |
+| ddrnet23_slim | 56.30 | 65.09 | 71.24 | 76.07 | 77.85 |
+| ddrnet23 | 61.35 | 69.08 | 73.81 | 78.12 | 79.86 |
+| rdrnet_s_simple | 54.10 | 63.24 | 69.22 | 74.94 | 76.59 |
+| gcnet_s | 51.97 | 62.73 | 68.68 | 74.77 | 76.82 |
+| gcnet_m | 53.35 | 64.35 | 71.52 | 77.06 | 78.79 |
+| segformer_b0 | 55.40 | 64.78 | 70.26 | 74.14 | 74.43 |
+| segformer_b2 | 64.30 | 71.75 | 74.91 | 79.34 | 79.94 |
+| pidnet_m | 56.48 | 66.10 | 72.11 | 78.23 | 80.08 |
+| sctnet_s_seg50 | 59.56 | 67.22 | 72.59 | 76.49 | 76.42 |
+| sctnet_s_seg75 | 59.97 | 67.46 | 72.33 | 76.36 | 76.18 |
+| sctnet_b_seg50 | 64.17 | 72.37 | 76.07 | 79.49 | 79.67 |
+| sctnet_b_seg75 | 64.39 | 72.33 | 76.14 | 79.69 | 79.92 |
+| sctnet_b_seg100 | 61.09 | 69.41 | 74.59 | 79.25 | 80.37 |
+| pidnet_l | 56.75 | 65.87 | 73.13 | 79.21 | 80.77 |
+| dfine_n | 59.70 | 67.69 | 72.87 | 77.82 | 78.00 |
+| dfine_s | 63.30 | 71.18 | 75.57 | 79.85 | 81.12 |
+| eomt_dinov3_vits16 | 57.43 | 66.68 | 72.16 | 77.59 | 78.67 |
+
+Loading failures fixed on the way: SCTNet's head returns (features, logits) and the adapter took the first map
+(caught before any score); PIDNet-M/L, EoMT class ids, D-FINE class spelling. T4 latency is not measured yet, so
+no hull and no comparison with our models can be drawn from this table.
