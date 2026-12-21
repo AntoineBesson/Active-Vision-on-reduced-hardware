@@ -27,3 +27,8 @@ and NaN losses fail the step instead of being masked out.
 Choice of W* (plan Task 5): highest dev mIoU minus latency-matched U at the primary operating point (height
 384; U's curve interpolated at W*'s measured T4 latency from Gate 0: U/W1 13.7 ms, W2 14.5 ms). Recorded here
 before Task 6.
+
+## Criterion 2 tightened, 2026-12-21 (before any val read of our models)
+Antoine approved: the final model must beat the upper hull of ALL measured baselines at equal T4 latency
+(PIDNet-S/M/L, BiSeNetV2, DDRNet-23-slim/23, SCTNet-S/B, GCNet-S/M, RDRNet-S, DINOv3 ViT-S EoMT, SegFormer-B0/B2,
+5 input scales each), not only PIDNet-S and BiSeNetV2. D-FINE-seg stays reported, not gated. See the plan, section 8.
