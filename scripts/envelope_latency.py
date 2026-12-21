@@ -223,6 +223,13 @@ def _baseline_core(e: Mapping[str, Any], in_hw: Tuple[int, int], ext: Path) -> C
 
         def fold():
             core.net = fold_bn(net)
+            # upstream computes the attention sums and the upsampling in FP32 and leaves the way back to FP16 to
+            # autocast; in a plain FP16 model that cast is ours to add
+            for m in core.net.modules():
+                if hasattr(m, "relu_linear_att"):
+                    m.relu_linear_att = lambda q, f=m.relu_linear_att: f(q).to(q.dtype)
+                elif type(m).__name__ == "UpSampleLayer":
+                    m.register_forward_hook(lambda _m, xs, out: out.to(xs[0].dtype))
 
         return _deployed(core, fold, (256, 512))
     from models.registry import build_backbone  # our ports: PIDNet-S, BiSeNetV2, SegFormer
