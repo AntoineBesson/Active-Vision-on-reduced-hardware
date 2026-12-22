@@ -3,6 +3,12 @@
 ## Task 4 (Gate 1) - submitted 2026-12-20
 U-multi (heights 384-576) and U-512, 15 train cities, dev = tubingen, weimar, zurich. Rule in the plan
 (Task 4). Scored by `scripts.train_warp_seg gate1`.
+Result, 2026-12-21: **PASS** (`gate1_check.json` on the cluster). Dev mIoU, 408 frames (row added here 2026-12-22):
+
+| height | 384 | 416 | 448 | 512 | 576 | 768 | 1024 |
+|---|---|---|---|---|---|---|---|
+| U-multi | 76.20 | 76.90 | 77.53 | 78.75 | 79.48 | 80.27 | 79.50 |
+| U-512 | 76.36 | 77.12 | 77.73 | 78.77 | 79.16 | 79.51 | 77.72 |
 
 ## Task 5 settings, pre-registered 2026-12-20 before any Task 5 run
 Same recipe as U (multi-height 384-576, 160 epochs, batch 8, AdamW, layer decay 0.85, CE in frame space).
@@ -366,3 +372,15 @@ Network: U with `--stem-scale 2` (`HiResStemNet`, Gate 0b): ViT-S/16 at the heig
   its env-s1 latency. Between stop and win: not decided by the rule, Antoine's call.
 - Win values are baseline scores on official val, ours are on the dev cities: a win is provisional until confirmed on val.
 - Times are Gate 0b (one session, random weights), scaled to env-s1 heat.
+
+## Notes after an external review, 2026-12-22
+- **Choice of W\***: W1 (the only warp above U at 384 at equal T4 time; W2, W3 and W4 are below U).
+- **Why the learned warps lost (likely, not proven).** At height 1024 the density cap is 1, so every warp should become
+  uniform; W1 then scores 79.34 against U's 79.50, but W2 77.24, W3 78.20, W4 78.81. This points to weights trained
+  worse under a moving warp, not to the warp at test time. Limits: one seed each; 1024 is outside the training heights;
+  and the cap is only approached (12 clip rounds: 1% left for W1's prior, more for some densities), W2's real residual
+  warp at 1024 was not measured. A clean check is to score W2-W4 with alpha = 0.
+- **HS-multi monitoring**: `dev_monitor.jsonl` is scored at ViT 512 / stem 1024, outside its training heights. Ignore it and
+  read `dev_eval.json` at 320. Same for HS-Distill from clone 77b8eb9. Later runs monitor at a trained height.
+- **ConvNeXt-T W1 faster than U in Gate 0b: still unexplained.** The antialiased resize is not the likely cause: the same
+  two front ends give W1 +0.7 ms over U in the detail-stem cases of that session, and +0.5 ms in env-s1.
