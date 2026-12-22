@@ -170,6 +170,21 @@ passed, peak 8.01 GiB allocated / 9.54 GiB reserved. HS-multi job 1177050 starte
 per epoch. A resubmission with heights 256-384 was asked at 17:14 but HS-multi had already started, so nothing
 was changed.
 
+Result: job 1177050 finished normally (2.45 h, peak 8.03 GiB allocated). Dev mIoU by ViT height:
+
+| ViT height | 224 | 256 | 288 | 320 | 384 |
+|---|---|---|---|---|---|
+| HS-multi | 71.66 | 72.65 | 72.80 | 74.23 | 74.76 |
+
+This run was trained at 224-320, not the 256-384 of the pre-registered gates (e12h1n 13327ae), so the gates
+are read for information only: at 320/640 it scores 74.23 against stop 77.5, at 384/768 (not a training
+height) 74.76 against stop 78.9. At about the same T4 time (13.3 ms at 320) it is 2 points below U at 384
+(76.20, 13.5 ms).
+
+Queued from ~/avrh-ws17 (e12h1n 77b8eb9), teacher cache as U-Distill: HS-Distill-smoke 1177535, HS-Distill
+1177536 (256-384, stem 2x, after HS-multi and the smoke), W1-Distill 1177537. At 22:25 Paris the smoke and
+W1-Distill were still waiting on priority (fair-share after the day's runs), Slurm estimate 12:50 / 13:50 on 23 Dec.
+
 ## Task 6, T4 envelope, full session env-s1, 2026-12-21/22
 
 Colab T4 (Pro), driver 580.82.07, torch 2.14.1+cu130, TensorRT 10.13.3.9; 28 models, 18:14 to 03:37 Paris, one run, no restart.
