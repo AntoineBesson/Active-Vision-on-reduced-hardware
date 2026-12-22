@@ -72,10 +72,11 @@ class CityscapesFine(torch.utils.data.Dataset):
 
     ``__getitem__`` returns a (3, H, W) uint8 tensor and an (H, W) uint8 train-id tensor (255 ignored).
     With ``cache_dir`` each pair is decoded once and kept as raw ``.npy`` arrays (the plan's ``/tmp``
-    pre-decoded arrays: ~8 MB a pair, PNG decoding of 2 MP frames otherwise bounds the loader)."""
+    pre-decoded arrays: ~8 MB a pair, PNG decoding of 2 MP frames otherwise bounds the loader).
+    With ``teacher_dir`` (Task 6, ``warp_seg.distill``) the teacher's top-4 ``idx``, ``logp`` follow."""
 
     def __init__(self, root: Union[str, Path], cities: Optional[Sequence[str]] = None, split: str = "train",
-                 cache_dir: Optional[Union[str, Path]] = None):
+                 cache_dir: Optional[Union[str, Path]] = None, teacher_dir: Optional[Union[str, Path]] = None):
         self.root = Path(root)
         img_dir, lab_dir = self.root / "leftImg8bit" / split, self.root / "gtFine" / split
         if not img_dir.is_dir() or not lab_dir.is_dir():
@@ -99,6 +100,17 @@ class CityscapesFine(torch.utils.data.Dataset):
         self.cache_dir = Path(cache_dir) if cache_dir else None
         if self.cache_dir:
             self.cache_dir.mkdir(parents=True, exist_ok=True)
+        self.teacher_dir = Path(teacher_dir) if teacher_dir else None
+        if self.teacher_dir:
+            absent = [self.key(i) for i in range(len(self.items)) if not self._teacher_file(i).exists()]
+            if absent:
+                raise FileNotFoundError(f"{len(absent)} images have no teacher cache in {self.teacher_dir}: {absent[0]}")
+
+    def key(self, i: int) -> str:
+        return self.items[i][0].name[: -len("_leftImg8bit.png")]
+
+    def _teacher_file(self, i: int) -> Path:
+        return self.teacher_dir / f"{self.key(i)}.npz"
 
     def __len__(self) -> int:
         return len(self.items)
@@ -115,7 +127,7 @@ class CityscapesFine(torch.utils.data.Dataset):
         if self.cache_dir is None:
             frame, label = self._decode(i)
         else:
-            key = self.items[i][0].name[: -len("_leftImg8bit.png")]
+            key = self.key(i)
             fi, fl = self.cache_dir / f"{key}_img.npy", self.cache_dir / f"{key}_lab.npy"
             if fi.exists() and fl.exists():
                 frame, label = np.load(fi), np.load(fl)
@@ -125,7 +137,11 @@ class CityscapesFine(torch.utils.data.Dataset):
                     tmp = f.with_suffix(f".{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp.npy")
                     np.save(tmp, a)
                     tmp.replace(f)
-        return torch.from_numpy(np.ascontiguousarray(frame)), torch.from_numpy(np.ascontiguousarray(label))
+        pair = torch.from_numpy(np.ascontiguousarray(frame)), torch.from_numpy(np.ascontiguousarray(label))
+        if self.teacher_dir is None:
+            return pair
+        with np.load(self._teacher_file(i)) as t:
+            return pair + (torch.from_numpy(t["idx"]), torch.from_numpy(t["logp"]))
 
 
 def photometric_jitter(x: torch.Tensor, strength: float, gen: torch.Generator) -> torch.Tensor:
@@ -146,15 +162,16 @@ def photometric_jitter(x: torch.Tensor, strength: float, gen: torch.Generator) -
 
 
 def augment_batch(images: torch.Tensor, labels: torch.Tensor, gen: torch.Generator,
-                  zoom: Tuple[float, float] = (0.5, 1.5), flip: bool = True, jitter: float = 0.25
-                  ) -> Tuple[torch.Tensor, torch.Tensor]:
+                  zoom: Tuple[float, float] = (0.5, 1.5), flip: bool = True, jitter: float = 0.25,
+                  return_theta: bool = False) -> Tuple[torch.Tensor, ...]:
     """Full-aspect ("wide") random zoom, horizontal flip and photometric jitter, on the GPU.
 
     ``images`` (B, 3, H, W) uint8, ``labels`` (B, H, W) uint8 on any device; returns float images in
     [0, 1] and int64 labels at the same (H, W). Each sample shows a window of ``r x`` the frame
     (``r`` log-uniform in ``zoom``, the frame's 1:2 aspect kept, so the warp always sees a whole
     driving view): ``r < 1`` zooms in on a random window, ``r > 1`` zooms out and pads with the
-    mean grey (labels 255). Labels are resampled nearest, never interpolated."""
+    mean grey (labels 255). Labels are resampled nearest, never interpolated. ``return_theta`` adds
+    the (B, 2, 3) sampling transform, for a teacher that must see the same view."""
     b, _, h, w = images.shape
     dev = images.device
     lo, hi = math.log(zoom[0]), math.log(zoom[1])
@@ -177,4 +194,4 @@ def augment_batch(images: torch.Tensor, labels: torch.Tensor, gen: torch.Generat
     y = F.grid_sample(y, grid, mode="nearest", padding_mode="zeros", align_corners=False).squeeze(1)
     y = torch.where(y == 0, torch.full_like(y, IGNORE + 1), y) - 1
     x = photometric_jitter(x, jitter, gen)
-    return x, y.long()
+    return (x, y.long(), theta) if return_theta else (x, y.long())

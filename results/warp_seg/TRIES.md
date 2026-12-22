@@ -37,18 +37,332 @@ engines; a Pareto/record claim needs the win under TensorRT as well. PyTorch FP1
 Baseline set extended 2026-12-21 (Antoine, before any val read of our models): YOLO26-sem n/s/m and
 EfficientViT-Seg B0/B1/B2 join the hull of criterion 2.
 
-## Detail-stem run (HS-multi) gates, pre-registered 2026-12-22 before any HS-multi result
+## Task 6 settings, written 2026-12-21 before any Task 6 run
+Teacher: `facebook/mask2former-swin-large-cityscapes-semantic` (published val 83.3). Trained on Cityscapes `train`
+only: the authors' Swin-L config inherits `TRAIN: cityscapes_fine_sem_seg_train` and does not override it.
+- Cache (`scripts/cache_teacher.py`): whole 1024x2048 train frames, FP32, the teacher's own 1/4 grid, top 4 classes.
+  Mask2Former has no per-pixel logits; its semantic score, normalised over the 19 classes, is the probability, and
+  the log of that is used as the logit. Mass outside the top 4 is spread evenly over the other 15 classes.
+- Loss: CE + lam_kd x T^2 x KL(teacher_T || student_T), lam_kd = 1.0, T = 2.0. The T^2 factor is the standard one
+  (the plan did not state it). Mean over 1/4 cells that lie inside the frame and have no 255 pixel.
+- Same crop, scale and flip for image, labels and teacher; the teacher does not see the colour jitter. The random
+  numbers are the same as without distillation, so U-Distill and U see identical batches.
+- Decision (`scripts.train_warp_seg distill-gate`): keep only if U and W* both gain >= 0.5 dev mIoU at height 384.
+- Known limits: the teacher was trained on all 18 train cities, so (a) it has seen the 3 dev cities' labels, which
+  can make the dev gain look slightly better than it is, and (b) it fits its training images closely, so its
+  outputs there carry less extra information than on new images. Val is clean of both.
+- Open: if W* = W4 (OHEM, a loss ~15-19x larger), lam_kd = 1.0 is relatively weaker for it. Decide before that run.
+
+## Task 6 teacher cache and U-Distill, 2026-12-21
+Cache done (jobs 1175264-1175267, P100, ~19 min each): 2,975 images, 2.4 GB, teacher train mIoU ~90.6 (its own
+training images). 50-step W2 run with the cache on a P100: works, KD term 10.0 against CE 2.7 at step 50.
+U-Distill queued on a 3090 (job 1175319, commit e3eca6e), U-multi's settings plus the cache.
+
+## Baseline curves on official val, 2026-12-21 (accuracy only, FP32, P100)
+mIoU by input scale of the 1024x2048 frame; full data in `baselines_cityscapes_val.json`. No model of ours was run.
+
+| model | 0.25 | 0.375 | 0.5 | 0.75 | 1.0 |
+|---|---|---|---|---|---|
+| pidnet_s | 53.53 | 62.83 | 70.01 | 77.14 | 78.76 |
+| bisenetv2 | 60.13 | 67.85 | 71.80 | 75.04 | 74.95 |
+| ddrnet23_slim | 56.30 | 65.09 | 71.24 | 76.07 | 77.85 |
+| ddrnet23 | 61.35 | 69.08 | 73.81 | 78.12 | 79.86 |
+| rdrnet_s_simple | 54.10 | 63.24 | 69.22 | 74.94 | 76.59 |
+| gcnet_s | 51.97 | 62.73 | 68.68 | 74.77 | 76.82 |
+| gcnet_m | 53.35 | 64.35 | 71.52 | 77.06 | 78.79 |
+| segformer_b0 | 55.40 | 64.78 | 70.26 | 74.14 | 74.43 |
+| segformer_b2 | 64.30 | 71.75 | 74.91 | 79.34 | 79.94 |
+| pidnet_m | 56.48 | 66.10 | 72.11 | 78.23 | 80.08 |
+| sctnet_s_seg50 | 59.56 | 67.22 | 72.59 | 76.49 | 76.42 |
+| sctnet_s_seg75 | 59.97 | 67.46 | 72.33 | 76.36 | 76.18 |
+| sctnet_b_seg50 | 64.17 | 72.37 | 76.07 | 79.49 | 79.67 |
+| sctnet_b_seg75 | 64.39 | 72.33 | 76.14 | 79.69 | 79.92 |
+| sctnet_b_seg100 | 61.09 | 69.41 | 74.59 | 79.25 | 80.37 |
+| pidnet_l | 56.75 | 65.87 | 73.13 | 79.21 | 80.77 |
+| dfine_n | 59.70 | 67.69 | 72.87 | 77.82 | 78.00 |
+| dfine_s | 63.30 | 71.18 | 75.57 | 79.85 | 81.12 |
+| eomt_dinov3_vits16 | 57.43 | 66.68 | 72.16 | 77.59 | 78.67 |
+| yolo26n_sem | 57.09 | 67.05 | 71.48 | 76.62 | 78.26 |
+| yolo26s_sem | 65.05 | 72.69 | 76.42 | 79.44 | 80.80 |
+| yolo26m_sem | 69.03 | 75.52 | 78.80 | 81.55 | 82.02 |
+| efficientvit_seg_b0 | 50.81 | 62.39 | 67.66 | 73.57 | 75.37 |
+| efficientvit_seg_b1 | 60.79 | 68.71 | 73.47 | 78.36 | 80.24 |
+| efficientvit_seg_b2 | 62.66 | 71.24 | 75.14 | 79.79 | 81.75 |
+
+Loading failures fixed on the way: SCTNet's head returns (features, logits) and the adapter took the first map
+(caught before any score); PIDNet-M/L, EoMT class ids, D-FINE class spelling. T4 latency is not measured yet, so
+no hull and no comparison with our models can be drawn from this table.
+YOLO26m is the most accurate of the 25 at every input size (75.52 at 384x768; the best of the first 19, SCTNet-B, has
+72.37). Its published 82.0, and those of YOLO26 n/s (78.3 / 80.8), are reproduced; EfficientViT B0/B1/B2 come out 0.28 /
+0.31 / 0.32 below the published 75.65 / 80.55 / 82.07 (cause not looked for).
+
+## T4 envelope timing: conversion check, 2026-12-21 (P100, no latency result)
+`scripts/envelope_latency.py` with random weights at scales 0.5 and 1.0 (ours at 384 and 512). U, W1, W2 and 21 of the
+22 baseline architectures export to ONNX and pass TensorRT 10.13's parser. EoMT does not: its code refuses to export a
+non-square input, so it gets a PyTorch time only. Engine building is untested: TensorRT 10.13 refuses the P100 (SM 60).
+Fixed on the way: EfficientViT left FP32 tensors in its FP16 forward (upstream relies on autocast); normalisation
+constants made per frame blocked CUDA graphs for EoMT and EfficientViT.
+
+## T4 short check on Colab, 2026-12-21 (`--quick`: 2 rounds, 8 iterations; not final latency)
+Driver 580.82.07, PyTorch 2.14.1+cu130, TensorRT 10.13.3.9. Median ms, PyTorch FP16 / TensorRT FP16:
+
+| model | half size (ours: 384) | full size (ours: 512) |
+|---|---|---|
+| pidnet_s | 5.8 / 4.9 | 16.7 / 9.5 |
+| sctnet_b_seg50 | 9.4 / 6.4 | 28.0 / 15.1 |
+| yolo26n_sem | 4.1 / 3.8 | 9.0 / 6.6 |
+| efficientvit_seg_b0 | 4.7 / 4.1 | 12.9 / 7.3 |
+| ours_U | 13.2 / 9.4 | 24.8 / 17.0 |
+
+Engine and FP32 PyTorch labels agree on >= 99.0% of pixels. W2's engine at 384 built (0.998 agreement); the run was
+stopped before 512, so W2 has no time. A second run shared the machine during part of PIDNet-S. The JSON files
+are in the Drive folder `avrh_envelope_t4_quick/first_check`. Engine builds took 145-300 s each.
+Reading: YOLO26n at full size (78.3 val) costs less than U at 384 (76.2 dev), in both engines.
+
+## Task 5, W1 (static horizon prior), 2026-12-21
+Job 1173722, 3090, 3.09 h, 160 epochs, finished normally. Dev mIoU (tubingen, weimar, zurich; 408 frames) by height:
+
+| height | 384 | 416 | 448 | 512 | 576 | 768 | 1024 |
+|---|---|---|---|---|---|---|---|
+| U-multi | 76.20 | 76.90 | 77.53 | 78.75 | 79.48 | 80.27 | 79.50 |
+| W1 | 76.98 | 77.53 | 78.45 | 79.02 | 79.59 | 79.94 | 79.34 |
+| W1 - U | +0.78 | +0.63 | +0.92 | +0.27 | +0.11 | -0.33 | -0.16 |
+
+(Corrected in the env-s1 section below: the warp is not free on the T4, +0.5 ms PyTorch and +1.3 ms TensorRT at 384.)
+One seed each: differences of a few tenths are within run-to-run noise. W* is chosen once W2 and W4 are in.
+
+## Task 5, W2 and W3 (learned 1-D warp), 2026-12-22
+W2: job 1173723, 3090, 5.10 h. W3 (W2 without geometry-aware RoPE): job 1173724, 3090, 4.78 h. Both 160 epochs,
+finished normally. Dev mIoU (same 408 dev frames) by height:
+
+| height | 384 | 416 | 448 | 512 | 576 | 768 | 1024 |
+|---|---|---|---|---|---|---|---|
+| U-multi | 76.20 | 76.90 | 77.53 | 78.75 | 79.48 | 80.27 | 79.50 |
+| W2 | 74.37 | 74.77 | 75.94 | 76.78 | 77.52 | 77.99 | 77.24 |
+| W3 | 75.24 | 76.55 | 77.89 | 77.85 | 78.48 | 79.54 | 78.20 |
+| W2 - U | -1.83 | -2.13 | -1.59 | -1.97 | -1.96 | -2.28 | -2.26 |
+| W3 - U | -0.96 | -0.35 | +0.36 | -0.90 | -1.00 | -0.73 | -1.30 |
+
+The learned warp loses about 2 points to U at every height, and costs more on the T4 (+1.2 ms PyTorch, +2.0 ms
+TensorRT at 384, env-s1). W3 is better than W2 by about 1 point: the geometry-aware inputs hurt here.
+
+## Task 5 W4 (OHEM) and Task 6 U-Distill, 2026-12-22
+W4: job 1173725, 3090, 5.48 h. U-Distill: job 1175319, 3090, 3.98 h. Both 160 epochs, finished normally. Dev mIoU:
+
+| height | 384 | 416 | 448 | 512 | 576 | 768 | 1024 |
+|---|---|---|---|---|---|---|---|
+| U-multi | 76.20 | 76.90 | 77.53 | 78.75 | 79.48 | 80.27 | 79.50 |
+| W4 | 76.05 | 75.48 | 77.23 | 77.78 | 78.30 | 78.44 | 78.81 |
+| U-Distill | 77.38 | 77.48 | 78.64 | 79.53 | 80.24 | 80.82 | 80.52 |
+| W4 - U | -0.15 | -1.42 | -0.30 | -0.97 | -1.18 | -1.83 | -0.69 |
+| U-Distill - U | +1.18 | +0.58 | +1.11 | +0.78 | +0.76 | +0.55 | +1.02 |
+
+## HS-multi (Gate 0b candidate), 2026-12-22
+U with `--stem-scale 2` (ViT at the height, detail stem + fpn4 at 2x), heights 224/256/288/320, eval 224-384,
+batch 8, code `claude/project-thread-e12h1n` ad20e46 in ~/avrh-ws16. Smoke 1177049 (60 steps, 3090): 49 tests
+passed, peak 8.01 GiB allocated / 9.54 GiB reserved. HS-multi job 1177050 started 17:04 Paris after W4, ~50 s
+per epoch. A resubmission with heights 256-384 was asked at 17:14 but HS-multi had already started, so nothing
+was changed.
+
+## Task 6, T4 envelope, full session env-s1, 2026-12-21/22
+
+Colab T4 (Pro), driver 580.82.07, torch 2.14.1+cu130, TensorRT 10.13.3.9; 28 models, 18:14 to 03:37 Paris, one run, no restart.
+JSON per model in `results/warp_seg/envelope/env-s1/`. Batch 1, FP16, median ms; PyTorch = torch FP16 with CUDA graph, TensorRT = FP16 engine.
+mIoU: baselines on official val (`baselines_cityscapes_val.json`), ours on the 3 dev cities (val is read once, in Task 7). Sizes: fraction of 1024x2048 for baselines, height for ours.
+
+Checks:
+- Clocks: the T4 ran at 1425 MHz / 47 C for the first model (YOLO26n), then 950-1300 MHz / 75-81 C for the rest. The PIDNet-S anchor read 16.87 ms (PyTorch, full size) in the first model and 18.85-19.68 ms in all others (median 19.28; TensorRT 9.62 vs 9.83). YOLO26n times below are scaled by those anchor ratios (x1.143 PyTorch, x1.022 TensorRT); raw values are in its JSON. Other models: anchors within +-2.2% of the median, not corrected.
+- TensorRT label agreement 0.0 for GCNet-S, GCNet-M and RDRNet-S-simple at every size: the engines build but give wrong labels, so their TensorRT times are left out (cause not found yet; PyTorch times stand). All other engines agree >= 0.99.
+- EoMT: TensorRT export refused for non-square inputs (known from the parse check): PyTorch only.
+- Correction: I wrote above that W1 costs the same as U. Measured, the warp costs +0.5 ms PyTorch and +1.3 ms TensorRT at 384 (grid_sample).
+
+| model | size | PyTorch ms | TensorRT ms | mIoU |
+|---|---|---|---|---|
+| ours_U | 384 | 13.52 | 9.37 | 76.2 |
+| ours_U | 416 | 16.54 | 10.90 | 76.9 |
+| ours_U | 448 | 18.78 | 12.46 | 77.5 |
+| ours_U | 512 | 25.73 | 17.35 | 78.8 |
+| ours_U | 576 | 35.13 | 23.24 | 79.5 |
+| ours_W1 | 384 | 14.02 | 10.65 | 77.0 |
+| ours_W1 | 416 | 16.86 | 12.35 | 77.5 |
+| ours_W1 | 448 | 19.18 | 13.97 | 78.5 |
+| ours_W1 | 512 | 26.51 | 19.07 | 79.0 |
+| ours_W1 | 576 | 35.88 | 25.07 | 79.6 |
+| ours_W2 | 384 | 14.74 | 11.41 | - |
+| ours_W2 | 416 | 17.75 | 13.32 | - |
+| ours_W2 | 448 | 20.08 | 14.51 | - |
+| ours_W2 | 512 | 27.51 | 19.41 | - |
+| ours_W2 | 576 | 36.70 | 25.49 | - |
+| bisenetv2 | 0.25 | 4.10 | 6.08 | 60.1 |
+| bisenetv2 | 0.375 | 6.31 | 7.15 | 67.8 |
+| bisenetv2 | 0.5 | 9.71 | 8.78 | 71.8 |
+| bisenetv2 | 0.75 | 19.56 | 13.65 | 75.0 |
+| bisenetv2 | 1 | 31.45 | 19.25 | 75.0 |
+| ddrnet23 | 0.25 | 5.00 | 3.77 | 61.3 |
+| ddrnet23 | 0.375 | 7.32 | 4.94 | 69.1 |
+| ddrnet23 | 0.5 | 11.17 | 6.72 | 73.8 |
+| ddrnet23 | 0.75 | 21.68 | 11.76 | 78.1 |
+| ddrnet23 | 1 | 35.15 | 18.79 | 79.9 |
+| ddrnet23_slim | 0.25 | 3.22 | 2.84 | 56.3 |
+| ddrnet23_slim | 0.375 | 4.17 | 3.33 | 65.1 |
+| ddrnet23_slim | 0.5 | 5.36 | 3.94 | 71.2 |
+| ddrnet23_slim | 0.75 | 9.55 | 6.11 | 76.1 |
+| ddrnet23_slim | 1 | 15.21 | 8.15 | 77.8 |
+| dfine_n | 0.25 | 4.38 | 3.40 | 59.7 |
+| dfine_n | 0.375 | 6.59 | 4.61 | 67.7 |
+| dfine_n | 0.5 | 9.89 | 6.33 | 72.9 |
+| dfine_n | 0.75 | 21.18 | 11.24 | 77.8 |
+| dfine_n | 1 | 35.72 | 15.72 | 78.0 |
+| dfine_s | 0.25 | 5.86 | 4.51 | 63.3 |
+| dfine_s | 0.375 | 9.77 | 6.78 | 71.2 |
+| dfine_s | 0.5 | 15.09 | 10.07 | 75.6 |
+| dfine_s | 0.75 | 32.74 | 19.37 | 79.9 |
+| dfine_s | 1 | 56.11 | 30.45 | 81.1 |
+| efficientvit_seg_b0 | 0.25 | 2.47 | 2.68 | 50.8 |
+| efficientvit_seg_b0 | 0.375 | 3.32 | 3.04 | 62.4 |
+| efficientvit_seg_b0 | 0.5 | 4.49 | 3.63 | 67.7 |
+| efficientvit_seg_b0 | 0.75 | 8.58 | 5.52 | 73.6 |
+| efficientvit_seg_b0 | 1 | 13.24 | 7.39 | 75.4 |
+| efficientvit_seg_b1 | 0.25 | 3.90 | 3.63 | 60.8 |
+| efficientvit_seg_b1 | 0.375 | 6.38 | 4.38 | 68.7 |
+| efficientvit_seg_b1 | 0.5 | 9.70 | 5.94 | 73.5 |
+| efficientvit_seg_b1 | 0.75 | 20.70 | 10.95 | 78.4 |
+| efficientvit_seg_b1 | 1 | 33.99 | 16.97 | 80.2 |
+| efficientvit_seg_b2 | 0.25 | 5.87 | 4.45 | 62.7 |
+| efficientvit_seg_b2 | 0.375 | 10.93 | 6.99 | 71.2 |
+| efficientvit_seg_b2 | 0.5 | 18.09 | 9.99 | 75.1 |
+| efficientvit_seg_b2 | 0.75 | 40.47 | 19.92 | 79.8 |
+| efficientvit_seg_b2 | 1 | 70.49 | 33.61 | 81.8 |
+| eomt_dinov3_vits16 | 0.25 | 10.27 | - | 57.4 |
+| eomt_dinov3_vits16 | 0.375 | 18.38 | - | 66.7 |
+| eomt_dinov3_vits16 | 0.5 | 31.53 | - | 72.2 |
+| eomt_dinov3_vits16 | 0.75 | 75.64 | - | 77.6 |
+| eomt_dinov3_vits16 | 1 | 152.98 | - | 78.7 |
+| gcnet_m | 0.25 | 5.74 | - | 53.3 |
+| gcnet_m | 0.375 | 8.13 | - | 64.3 |
+| gcnet_m | 0.5 | 11.85 | - | 71.5 |
+| gcnet_m | 0.75 | 22.65 | - | 77.1 |
+| gcnet_m | 1 | 36.27 | - | 78.8 |
+| gcnet_s | 0.25 | 3.38 | - | 52.0 |
+| gcnet_s | 0.375 | 4.25 | - | 62.7 |
+| gcnet_s | 0.5 | 5.40 | - | 68.7 |
+| gcnet_s | 0.75 | 9.52 | - | 74.8 |
+| gcnet_s | 1 | 15.02 | - | 76.8 |
+| pidnet_l | 0.25 | 7.70 | 4.93 | 56.8 |
+| pidnet_l | 0.375 | 11.59 | 7.09 | 65.9 |
+| pidnet_l | 0.5 | 18.28 | 10.21 | 73.1 |
+| pidnet_l | 0.75 | 35.76 | 18.32 | 79.2 |
+| pidnet_l | 1 | 60.09 | 30.95 | 80.8 |
+| pidnet_m | 0.25 | 6.11 | 4.24 | 56.5 |
+| pidnet_m | 0.375 | 8.94 | 5.84 | 66.1 |
+| pidnet_m | 0.5 | 13.60 | 7.99 | 72.1 |
+| pidnet_m | 0.75 | 26.91 | 13.66 | 78.2 |
+| pidnet_m | 1 | 44.02 | 22.21 | 80.1 |
+| pidnet_s | 0.25 | 3.76 | 3.03 | 53.5 |
+| pidnet_s | 0.375 | 4.91 | 3.72 | 62.8 |
+| pidnet_s | 0.5 | 6.56 | 4.49 | 70.0 |
+| pidnet_s | 0.75 | 11.79 | 6.93 | 77.1 |
+| pidnet_s | 1 | 19.01 | 9.81 | 78.8 |
+| rdrnet_s_simple | 0.25 | 3.18 | - | 54.1 |
+| rdrnet_s_simple | 0.375 | 4.10 | - | 63.2 |
+| rdrnet_s_simple | 0.5 | 5.22 | - | 69.2 |
+| rdrnet_s_simple | 0.75 | 9.24 | - | 74.9 |
+| rdrnet_s_simple | 1 | 14.59 | - | 76.6 |
+| sctnet_b_seg100 | 0.25 | 4.94 | 3.55 | 61.1 |
+| sctnet_b_seg100 | 0.375 | 6.91 | 4.64 | 69.4 |
+| sctnet_b_seg100 | 0.5 | 9.70 | 6.17 | 74.6 |
+| sctnet_b_seg100 | 0.75 | 18.63 | 10.11 | 79.2 |
+| sctnet_b_seg100 | 1 | 29.57 | 15.51 | 80.4 |
+| sctnet_b_seg50 | 0.25 | 4.79 | 3.55 | 64.2 |
+| sctnet_b_seg50 | 0.375 | 6.76 | 4.67 | 72.4 |
+| sctnet_b_seg50 | 0.5 | 9.59 | 6.22 | 76.1 |
+| sctnet_b_seg50 | 0.75 | 18.21 | 10.12 | 79.5 |
+| sctnet_b_seg50 | 1 | 28.32 | 15.42 | 79.7 |
+| sctnet_b_seg75 | 0.25 | 4.87 | 3.55 | 64.4 |
+| sctnet_b_seg75 | 0.375 | 6.90 | 4.69 | 72.3 |
+| sctnet_b_seg75 | 0.5 | 9.63 | 6.18 | 76.1 |
+| sctnet_b_seg75 | 0.75 | 18.64 | 10.13 | 79.7 |
+| sctnet_b_seg75 | 1 | 29.08 | 15.42 | 79.9 |
+| sctnet_s_seg50 | 0.25 | 3.21 | 2.86 | 59.6 |
+| sctnet_s_seg50 | 0.375 | 3.95 | 3.24 | 67.2 |
+| sctnet_s_seg50 | 0.5 | 4.94 | 3.78 | 72.6 |
+| sctnet_s_seg50 | 0.75 | 8.41 | 5.66 | 76.5 |
+| sctnet_s_seg50 | 1 | 12.62 | 7.03 | 76.4 |
+| sctnet_s_seg75 | 0.25 | 3.24 | 2.79 | 60.0 |
+| sctnet_s_seg75 | 0.375 | 4.00 | 3.24 | 67.5 |
+| sctnet_s_seg75 | 0.5 | 5.06 | 3.77 | 72.3 |
+| sctnet_s_seg75 | 0.75 | 8.52 | 5.56 | 76.4 |
+| sctnet_s_seg75 | 1 | 12.87 | 7.03 | 76.2 |
+| segformer_b0 | 0.25 | 5.21 | 3.79 | 55.4 |
+| segformer_b0 | 0.375 | 8.65 | 5.73 | 64.8 |
+| segformer_b0 | 0.5 | 14.66 | 8.21 | 70.3 |
+| segformer_b0 | 0.75 | 44.77 | 17.67 | 74.1 |
+| segformer_b0 | 1 | 89.35 | 34.35 | 74.4 |
+| segformer_b2 | 0.25 | 13.41 | 8.77 | 64.3 |
+| segformer_b2 | 0.375 | 25.19 | 17.20 | 71.8 |
+| segformer_b2 | 0.5 | 46.76 | 30.86 | 74.9 |
+| segformer_b2 | 0.75 | 150.20 | 70.25 | 79.3 |
+| segformer_b2 | 1 | 288.19 | 133.65 | 79.9 |
+| yolo26m_sem | 0.25 | 4.78 | 3.99 | 69.0 |
+| yolo26m_sem | 0.375 | 7.74 | 5.45 | 75.5 |
+| yolo26m_sem | 0.5 | 11.75 | 7.83 | 78.8 |
+| yolo26m_sem | 0.75 | 25.09 | 15.10 | 81.5 |
+| yolo26m_sem | 1 | 44.15 | 25.34 | 82.0 |
+| yolo26n_sem | 0.25 | 2.71 | 2.75 | 57.1 |
+| yolo26n_sem | 0.375 | 3.27 | 3.04 | 67.0 |
+| yolo26n_sem | 0.5 | 3.88 | 3.55 | 71.5 |
+| yolo26n_sem | 0.75 | 6.68 | 5.26 | 76.6 |
+| yolo26n_sem | 1 | 9.21 | 6.96 | 78.3 |
+| yolo26s_sem | 0.25 | 3.19 | 3.08 | 65.0 |
+| yolo26s_sem | 0.375 | 4.47 | 3.79 | 72.7 |
+| yolo26s_sem | 0.5 | 5.98 | 4.72 | 76.4 |
+| yolo26s_sem | 0.75 | 11.31 | 7.75 | 79.4 |
+| yolo26s_sem | 1 | 18.08 | 11.44 | 80.8 |
+
+Equal time: ours against U interpolated at the same ms, and the best baseline at or under the same ms.
+
+| ours | size | dev mIoU | PyTorch ms | U at same ms | best baseline (PyTorch) | TensorRT ms | U at same ms | best baseline (TensorRT) |
+|---|---|---|---|---|---|---|---|---|
+| ours_U | 384 | 76.2 | 13.52 | 76.2 | yolo26s_sem@0.75 79.4 (11.3 ms) | 9.37 | 76.2 | yolo26s_sem@0.75 79.4 (7.7 ms) |
+| ours_U | 416 | 76.9 | 16.54 | 76.9 | yolo26s_sem@0.75 79.4 (11.3 ms) | 10.90 | 76.9 | sctnet_b_seg75@0.75 79.7 (10.1 ms) |
+| ours_U | 448 | 77.5 | 18.78 | 77.5 | yolo26s_sem@1 80.8 (18.1 ms) | 12.46 | 77.5 | yolo26s_sem@1 80.8 (11.4 ms) |
+| ours_U | 512 | 78.8 | 25.73 | 78.8 | yolo26m_sem@0.75 81.5 (25.1 ms) | 17.35 | 78.8 | yolo26m_sem@0.75 81.5 (15.1 ms) |
+| ours_U | 576 | 79.5 | 35.13 | 79.5 | yolo26m_sem@0.75 81.5 (25.1 ms) | 23.24 | 79.5 | yolo26m_sem@0.75 81.5 (15.1 ms) |
+| ours_W1 | 384 | 77.0 | 14.02 | 76.3 | yolo26s_sem@0.75 79.4 (11.3 ms) | 10.65 | 76.8 | sctnet_b_seg75@0.75 79.7 (10.1 ms) |
+| ours_W1 | 416 | 77.5 | 16.86 | 77.0 | yolo26s_sem@0.75 79.4 (11.3 ms) | 12.35 | 77.5 | yolo26s_sem@1 80.8 (11.4 ms) |
+| ours_W1 | 448 | 78.5 | 19.18 | 77.6 | yolo26s_sem@1 80.8 (18.1 ms) | 13.97 | 77.9 | yolo26s_sem@1 80.8 (11.4 ms) |
+| ours_W1 | 512 | 79.0 | 26.51 | 78.8 | yolo26m_sem@0.75 81.5 (25.1 ms) | 19.07 | 79.0 | yolo26m_sem@0.75 81.5 (15.1 ms) |
+| ours_W1 | 576 | 79.6 | 35.88 | - | yolo26m_sem@0.75 81.5 (25.1 ms) | 25.07 | - | yolo26m_sem@0.75 81.5 (15.1 ms) |
+| ours_W2 | 384 | - | 14.74 | 76.5 | yolo26s_sem@0.75 79.4 (11.3 ms) | 11.41 | 77.1 | sctnet_b_seg75@0.75 79.7 (10.1 ms) |
+| ours_W2 | 416 | - | 17.75 | 77.2 | yolo26s_sem@0.75 79.4 (11.3 ms) | 13.32 | 77.7 | yolo26s_sem@1 80.8 (11.4 ms) |
+| ours_W2 | 448 | - | 20.08 | 77.8 | yolo26s_sem@1 80.8 (18.1 ms) | 14.51 | 78.0 | yolo26s_sem@1 80.8 (11.4 ms) |
+| ours_W2 | 512 | - | 27.51 | 78.9 | yolo26m_sem@0.75 81.5 (25.1 ms) | 19.41 | 79.0 | yolo26m_sem@0.75 81.5 (15.1 ms) |
+| ours_W2 | 576 | - | 36.70 | - | yolo26m_sem@0.75 81.5 (25.1 ms) | 25.49 | - | yolo26m_sem@1 82.0 (25.3 ms) |
+
+Reading: at every height our models are 2.4 to 3 points below the best baseline at or under the same T4 time, in PyTorch and in TensorRT (YOLO26s/m, SCTNet-B). W1 at equal time over U: +0.7 in PyTorch, +0.2 in TensorRT (one seed each). The dev/val difference does not explain a gap of this size.
+
+## Gate 0b on the T4 (Colab), 2026-12-22, session g0b-s1
+Notebook `gate0b_variants_colab.ipynb` from `claude/project-thread-e12h1n` (4d36834), Run all, about 15 min, all 4 parts in CUDA graphs (no eager fallback), 34 CPU tests passed.
+Same T4 type as env-s1 (driver 580.82.07, torch 2.14.1+cu130), random weights, PyTorch FP16 only (no TensorRT in this script).
+Result: `results/warp_seg/gate0b/gate0_g0b-s1.json`. PIDNet-S full-size anchor 16.9 ms (ref part, GPU still cool) to 19.3 ms (depth part, hot): compare across parts only through the anchor.
+Note: ConvNeXt-T W1 at 384 (11.7 ms raw) is faster than ConvNeXt-T U at 384 (14.4 ms raw); not explained yet, to be checked in the script.
+
+## Detail-stem gates, written 2026-12-22 before any HS-multi or HS-Distill result
 Network: U with `--stem-scale 2` (`HiResStemNet`, Gate 0b): ViT-S/16 at the height, detail stem and fpn4 decoder at 2x it.
-Heights changed before the run (Antoine, 2026-12-22, aiming for accuracy): trained at ViT 256 / 288 / 320 / 384 (384
-replaces 224), stem up to 768x1536. Everything else as U-multi (160 epochs, batch 8, CE, seed 0).
-Two gates, dev mIoU, read at the end of training from one checkpoint:
+160 epochs, batch 8, seed 0, dev mIoU at the end of training. (13327ae first recorded the two CE gates for a run at
+256-384; that run was not submitted because HS-multi had already started at 224-320. This section replaces it.)
 
-| ViT / stem height | T4 PyTorch ms | win | stop below |
-|---|---|---|---|
-| 320 / 640 | 13.3 | 79.4 (YOLO26s 0.75) | 77.5 |
-| 384 / 768 | 19.1 | 80.8 (YOLO26s 1.0) | 78.9 |
+- **HS-multi** (job 1177050, running): CE, ViT heights 224 / 256 / 288 / 320. Read only the 320 gate. Its 384 score is
+  outside the training heights: information only, as are 224-288.
+- **HS-Distill** (Antoine, 2026-12-22; after HS-multi): Task 6 distillation (same teacher cache, T = 2, weight 1), ViT
+  heights 256 / 288 / 320 / 384, stem up to 768x1536. Both gates are read; compare with U-Distill, same recipe.
 
-- Stop values: what today's U scores with about 40% more time. Between stop and win: not decided by the rule, Antoine's call.
-- 256 / 512 (9.4 ms) and 288 / 576 are scored for information only.
-- The win values are baseline scores on official val, ours are on the dev cities: a win here is provisional until confirmed on val.
-- Times are Gate 0b (one session), scaled to env-s1 heat.
+| ViT / stem height | T4 PyTorch ms | win | stop below, HS-multi (CE) | stop below, HS-Distill |
+|---|---|---|---|---|
+| 320 / 640 | 13.3 | 79.4 (YOLO26s 0.75) | 77.5 | 78.6 |
+| 384 / 768 | 19.1 | 80.8 (YOLO26s 1.0) | - | 79.6 |
+
+- Stop values: what our plain network with the same loss (U, U-Distill) scores with about 40% more time, interpolated on
+  its env-s1 latency. Between stop and win: not decided by the rule, Antoine's call.
+- Win values are baseline scores on official val, ours are on the dev cities: a win is provisional until confirmed on val.
+- Times are Gate 0b (one session, random weights), scaled to env-s1 heat.
