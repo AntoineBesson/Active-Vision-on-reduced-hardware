@@ -46,6 +46,8 @@ class TrainConfig:
     head: str = "fpn4"
     depth: int = 12
     heights: Sequence[int] = HEIGHTS  # one entry = single-height run
+    # Gate 0b candidate: > 1 = ViT at the height, detail stem + decoder at stem_scale x it (HiResStemNet)
+    stem_scale: float = 1.0
     frame_hw: Tuple[int, int] = (1024, 2048)
     epochs: int = 160
     batch: int = 8
@@ -212,7 +214,7 @@ def evaluate(model: nn.Module, dataset, heights: Sequence[int], device: str, fra
     """Dataset-level mIoU (in %) on ``dataset`` at each warped height; the model's height is restored."""
     from eval.metrics import ConfusionMatrix
 
-    was_training, hw0 = model.training, tuple(model.warp_hw)
+    was_training, hw0 = model.training, tuple(getattr(model, "input_hw", model.warp_hw))
     model.eval()
     use_bf16 = bf16 and str(device).startswith("cuda")
     out: Dict[str, Any] = {}

@@ -35,6 +35,15 @@ def _ints(s: str):
 
 
 def _model(cfg: TrainConfig, checkpoint: str = None, pretrained: bool = None) -> WarpDINOv3SegNet:
+    if getattr(cfg, "stem_scale", 1.0) != 1.0:
+        from warp_seg.variants import HiResStemNet
+
+        if cfg.mode == "W2" or cfg.head != "fpn4":
+            raise SystemExit("--stem-scale: modes U / W1 with the fpn4 head only")
+        return HiResStemNet(mode=cfg.mode, vit_hw=warp_hw(cfg.heights[0], cfg.frame_hw), stem_scale=cfg.stem_scale,
+                            depth=cfg.depth, frame_hw=cfg.frame_hw, geometry_aware=cfg.geometry_aware,
+                            pretrained=cfg.pretrained if pretrained is None else pretrained,
+                            checkpoint_path=checkpoint)
     return WarpDINOv3SegNet(mode=cfg.mode, warp_hw=warp_hw(cfg.heights[0], cfg.frame_hw), frame_hw=cfg.frame_hw,
                             head=cfg.head, depth=cfg.depth, geometry_aware=cfg.geometry_aware,
                             pretrained=cfg.pretrained if pretrained is None else pretrained,
@@ -48,6 +57,7 @@ def _device() -> str:
 def cmd_train(a) -> None:
     split = load_split(a.split) if a.split else load_split()
     cfg = TrainConfig(name=a.name, mode=a.mode, head=a.head, depth=a.depth, heights=_ints(a.heights),
+                      stem_scale=a.stem_scale,
                       epochs=a.epochs, batch=a.batch, lr_backbone=a.lr_backbone, lr_head=a.lr_head,
                       layer_decay=a.layer_decay, weight_decay=a.weight_decay, warmup_epochs=a.warmup_epochs,
                       seed=a.seed, pretrained=not a.no_pretrained, eval_every=a.eval_every,
@@ -116,6 +126,8 @@ def main(argv=None) -> None:
     t.add_argument("--variant", default="", help="label recorded in run.json (W1..W4)")
     t.add_argument("--head", default="fpn4", choices=["fpn4", "fpn2"])
     t.add_argument("--depth", type=int, default=12)
+    t.add_argument("--stem-scale", type=float, default=1.0,
+                   help="Gate 0b HiResStemNet: detail stem + decoder at this multiple of the ViT height (e.g. 2)")
     t.add_argument("--heights", default=",".join(map(str, HEIGHTS)), help="one value = single-height run")
     t.add_argument("--epochs", type=int, default=160)
     t.add_argument("--batch", type=int, default=8)

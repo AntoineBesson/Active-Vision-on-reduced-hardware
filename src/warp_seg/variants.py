@@ -44,7 +44,24 @@ class HiResStemNet(WarpDINOv3SegNet):
             raise ValueError("HiResStemNet: U / W1 only (latency candidates)")
         self.vit_hw = tuple(int(v) for v in vit_hw)
         self.stem_scale = float(stem_scale)
+        if any(v % 16 for v in self.vit_hw):
+            raise ValueError(f"vit_hw {self.vit_hw} must be multiples of 16")
         self.vit_front = self._make_front(self.vit_hw)  # only its token coordinates are used
+
+    @property
+    def input_hw(self) -> Tuple[int, int]:
+        """The size training and evaluation speak of: the ViT's (the stem runs at ``stem_scale`` x it)."""
+        return self.vit_hw
+
+    def set_warp_hw(self, warp_hw: Tuple[int, int]) -> "HiResStemNet":
+        """``warp_hw`` is the ViT size here; the stem / front end follow at ``stem_scale`` x it."""
+        hw = tuple(int(v) for v in warp_hw)
+        if hw == getattr(self, "vit_hw", None):
+            return self
+        super().set_warp_hw(_scaled(hw, self.stem_scale))
+        self.vit_hw = hw
+        self.vit_front = self._make_front(hw).to(self.mean.device)
+        return self
 
     def logits(self, frame: torch.Tensor):
         w = self.front(frame)  # warped image at the stem size

@@ -263,7 +263,8 @@ def test_ohem_fast_path_matches_kthvalue_and_nan_propagates():
 
 
 @pytest.mark.parametrize("variant", [["--mode", "W2"], ["--mode", "W2", "--no-geometry"],
-                                     ["--mode", "W2", "--loss", "ohem"], ["--mode", "W1"]])
+                                     ["--mode", "W2", "--loss", "ohem"], ["--mode", "W1"],
+                                     ["--mode", "U", "--stem-scale", "2"]])
 def test_task5_variants_train_and_eval(tmp_path, variant):
     from scripts import train_warp_seg as tws
 
