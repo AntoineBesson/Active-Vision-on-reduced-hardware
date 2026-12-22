@@ -43,7 +43,14 @@ python -c "import zipfile, sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv
 cd "${REPO:-$HOME/avrh-ws}"
 git log --oneline -1
 nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader
-python -m pytest -q tests/test_warp_seg.py tests/test_warp_seg_train.py
+TESTS=(tests/test_warp_seg.py tests/test_warp_seg_train.py)
+KD_ARGS=()
+if [[ -n "${TEACHER:-}" ]]; then  # Task 6: TEACHER=<cache folder of scripts.cache_teacher>, read from local /tmp
+    cp -r "$TEACHER" "$CS/teacher"
+    KD_ARGS=(--teacher-cache "$CS/teacher")
+    TESTS+=(tests/test_warp_seg_distill.py)
+fi
+python -m pytest -q "${TESTS[@]}"
 
 mkdir -p "$RUN"
 EVAL_ARGS=()
@@ -52,5 +59,5 @@ if [[ -n "$EVAL_HEIGHTS" ]]; then
 fi
 python -u -m scripts.train_warp_seg train --name "$NAME" --mode "$MODE" --heights "${HEIGHTS//:/,}" \
     --cityscapes "$CS/cs" --cache-dir "$CS/npy" --run-dir "$RUN" --workers "${SLURM_CPUS_PER_TASK:-4}" \
-    "${EVAL_ARGS[@]}" ${EXTRA:-}
+    "${EVAL_ARGS[@]}" "${KD_ARGS[@]}" ${EXTRA:-}
 echo JOB_OK

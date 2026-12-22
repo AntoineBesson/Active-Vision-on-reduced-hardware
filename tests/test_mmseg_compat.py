@@ -248,3 +248,29 @@ def test_baseline_val_curves_cli(tree: Path, tmp_path: Path):
     z = np.load(tmp_path / "out/tiny_confusions.npz")
     assert z["s1_per_image"].shape == (2, 19, 19)
     assert z["s1_per_image"].sum() == z["s1_total"].sum() > 0
+
+
+def test_logits_picked_by_channel_count():
+    """SCTNet's head returns (features, logits): the 19-channel map must be used, not the first."""
+    from models.mmseg_compat import MMSegBackbone
+
+    class Head(torch.nn.Module):
+        out_channels = 19
+
+        def forward(self, x):
+            return torch.zeros(1, 128, 4, 8), torch.ones(1, 19, 4, 8)
+
+    m = MMSegBackbone(torch.nn.Identity(), Head(), [0, 0, 0], [1, 1, 1])
+    out = m(torch.rand(1, 3, 32, 64))
+    assert out.shape == (1, 19, 4, 8) and float(out.min()) == 1
+
+
+def test_eomt_class_order():
+    from scripts.baseline_val_curves import CITYSCAPES_RAW_IDS, CITYSCAPES_TRAIN_NAMES, eomt_class_order
+
+    names = dict(zip(CITYSCAPES_RAW_IDS, CITYSCAPES_TRAIN_NAMES))
+    assert eomt_class_order(list(CITYSCAPES_RAW_IDS), names) == list(range(19))
+    assert eomt_class_order(list(CITYSCAPES_RAW_IDS)[::-1], names) == list(range(19))[::-1]
+    assert eomt_class_order(list(range(19)), {}) == list(range(19))
+    with pytest.raises(ValueError):
+        eomt_class_order(list(CITYSCAPES_RAW_IDS), {**names, 7: "sidewalk", 8: "road"})

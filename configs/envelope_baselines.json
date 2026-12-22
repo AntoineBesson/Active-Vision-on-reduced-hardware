@@ -57,39 +57,198 @@
    "spec": null
   },
   {
+   "name": "gcnet_s",
+   "kind": "mmseg",
+   "root": "~/avrh_ext/GCNet/mmsegmentation/mmseg",
+   "checkpoint": "~/avrh_data/weights/gcnet-s.pth",
+   "spec": null
+  },
+  {
+   "name": "gcnet_m",
+   "kind": "mmseg",
+   "root": "~/avrh_ext/GCNet/mmsegmentation/mmseg",
+   "checkpoint": "~/avrh_data/weights/gcnet-m.pth",
+   "spec": null
+  },
+  {
    "name": "sctnet_s_seg50",
    "kind": "mmseg",
    "root": "~/avrh_ext/SCTNet/mmseg",
    "checkpoint": "~/avrh_data/weights/sctnet-s-seg50.pth",
-   "spec": null
+   "spec": {
+    "type": "EncoderDecoder",
+    "backbone": {
+     "type": "SCTNet",
+     "base_channels": 32,
+     "spp_channels": 64
+    },
+    "decode_head": {
+     "type": "SCTHead",
+     "in_channels": 128,
+     "channels": 128,
+     "dropout_ratio": 0.0,
+     "in_index": 0,
+     "num_classes": 19,
+     "align_corners": false
+    },
+    "data_preprocessor": {
+     "mean": [
+      123.675,
+      116.28,
+      103.53
+     ],
+     "std": [
+      58.395,
+      57.12,
+      57.375
+     ],
+     "bgr_to_rgb": true
+    }
+   }
   },
   {
    "name": "sctnet_s_seg75",
    "kind": "mmseg",
    "root": "~/avrh_ext/SCTNet/mmseg",
    "checkpoint": "~/avrh_data/weights/sctnet-s-seg75.pth",
-   "spec": null
+   "spec": {
+    "type": "EncoderDecoder",
+    "backbone": {
+     "type": "SCTNet",
+     "base_channels": 32,
+     "spp_channels": 64
+    },
+    "decode_head": {
+     "type": "SCTHead",
+     "in_channels": 128,
+     "channels": 128,
+     "dropout_ratio": 0.0,
+     "in_index": 0,
+     "num_classes": 19,
+     "align_corners": false
+    },
+    "data_preprocessor": {
+     "mean": [
+      123.675,
+      116.28,
+      103.53
+     ],
+     "std": [
+      58.395,
+      57.12,
+      57.375
+     ],
+     "bgr_to_rgb": true
+    }
+   }
   },
   {
    "name": "sctnet_b_seg50",
    "kind": "mmseg",
    "root": "~/avrh_ext/SCTNet/mmseg",
    "checkpoint": "~/avrh_data/weights/sctnet-b-seg50.pth",
-   "spec": null
+   "spec": {
+    "type": "EncoderDecoder",
+    "backbone": {
+     "type": "SCTNet",
+     "base_channels": 64,
+     "spp_channels": 128
+    },
+    "decode_head": {
+     "type": "SCTHead",
+     "in_channels": 256,
+     "channels": 256,
+     "dropout_ratio": 0.0,
+     "in_index": 0,
+     "num_classes": 19,
+     "align_corners": false
+    },
+    "data_preprocessor": {
+     "mean": [
+      123.675,
+      116.28,
+      103.53
+     ],
+     "std": [
+      58.395,
+      57.12,
+      57.375
+     ],
+     "bgr_to_rgb": true
+    }
+   }
   },
   {
    "name": "sctnet_b_seg75",
    "kind": "mmseg",
    "root": "~/avrh_ext/SCTNet/mmseg",
    "checkpoint": "~/avrh_data/weights/sctnet-b-seg75.pth",
-   "spec": null
+   "spec": {
+    "type": "EncoderDecoder",
+    "backbone": {
+     "type": "SCTNet",
+     "base_channels": 64,
+     "spp_channels": 128
+    },
+    "decode_head": {
+     "type": "SCTHead",
+     "in_channels": 256,
+     "channels": 256,
+     "dropout_ratio": 0.0,
+     "in_index": 0,
+     "num_classes": 19,
+     "align_corners": false
+    },
+    "data_preprocessor": {
+     "mean": [
+      123.675,
+      116.28,
+      103.53
+     ],
+     "std": [
+      58.395,
+      57.12,
+      57.375
+     ],
+     "bgr_to_rgb": true
+    }
+   }
   },
   {
    "name": "sctnet_b_seg100",
    "kind": "mmseg",
    "root": "~/avrh_ext/SCTNet/mmseg",
    "checkpoint": "~/avrh_data/weights/sctnet-b-seg100.pth",
-   "spec": null
+   "spec": {
+    "type": "EncoderDecoder",
+    "backbone": {
+     "type": "SCTNet",
+     "base_channels": 64,
+     "spp_channels": 128
+    },
+    "decode_head": {
+     "type": "SCTHead",
+     "in_channels": 256,
+     "channels": 256,
+     "dropout_ratio": 0.0,
+     "in_index": 0,
+     "num_classes": 19,
+     "align_corners": false
+    },
+    "data_preprocessor": {
+     "mean": [
+      123.675,
+      116.28,
+      103.53
+     ],
+     "std": [
+      58.395,
+      57.12,
+      57.375
+     ],
+     "bgr_to_rgb": true
+    }
+   }
   },
   {
    "name": "dfine_n",
