@@ -399,3 +399,11 @@ Network: U with `--stem-scale 2` (`HiResStemNet`, Gate 0b): ViT-S/16 at the heig
   read `dev_eval.json` at 320. Same for HS-Distill from clone 77b8eb9. Later runs monitor at a trained height.
 - **ConvNeXt-T W1 faster than U in Gate 0b: still unexplained.** The antialiased resize is not the likely cause: the same
   two front ends give W1 +0.7 ms over U in the detail-stem cases of that session, and +0.5 ms in env-s1.
+
+## Verdict on HS-multi, 2026-12-22
+**STOP** at the 320 gate: 74.23 dev against the stop value 77.5 recorded before the run (win 79.4). The 320 gate applies to this
+run, since 320 is one of its training heights; only its 384 score (74.76) is information only.
+- The detail stem shows no gain: the plain network's fit on 384-576 (27.3 + 8.23 ln h) extrapolates to 74.8 at 320. U was not
+  scored or trained at 320, so this is an estimate.
+- HS-Distill needs 78.6 at 320 not to stop, i.e. +4.4 over HS-multi. Distillation gave U +0.6 to +1.2 at 384-576.
+- One seed; the training heights (224-320) are lower than U's (384-576).
