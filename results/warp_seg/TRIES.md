@@ -128,5 +128,182 @@ Job 1173722, 3090, 3.09 h, 160 epochs, finished normally. Dev mIoU (tubingen, we
 | W1 | 76.98 | 77.53 | 78.45 | 79.02 | 79.59 | 79.94 | 79.34 |
 | W1 - U | +0.78 | +0.63 | +0.92 | +0.27 | +0.11 | -0.33 | -0.16 |
 
-W1 and U cost the same on the T4 (same network; the warp adds no work), so the gain at 384 is at equal latency.
+(Corrected in the env-s1 section below: the warp is not free on the T4, +0.5 ms PyTorch and +1.3 ms TensorRT at 384.)
 One seed each: differences of a few tenths are within run-to-run noise. W* is chosen once W2 and W4 are in.
+
+## Task 6, T4 envelope, full session env-s1, 2026-12-21/22
+
+Colab T4 (Pro), driver 580.82.07, torch 2.14.1+cu130, TensorRT 10.13.3.9; 28 models, 18:14 to 03:37 Paris, one run, no restart.
+JSON per model in `results/warp_seg/envelope/env-s1/`. Batch 1, FP16, median ms; PyTorch = torch FP16 with CUDA graph, TensorRT = FP16 engine.
+mIoU: baselines on official val (`baselines_cityscapes_val.json`), ours on the 3 dev cities (val is read once, in Task 7). Sizes: fraction of 1024x2048 for baselines, height for ours.
+
+Checks:
+- Clocks: the T4 ran at 1425 MHz / 47 C for the first model (YOLO26n), then 950-1300 MHz / 75-81 C for the rest. The PIDNet-S anchor read 16.87 ms (PyTorch, full size) in the first model and 18.85-19.68 ms in all others (median 19.28; TensorRT 9.62 vs 9.83). YOLO26n times below are scaled by those anchor ratios (x1.143 PyTorch, x1.022 TensorRT); raw values are in its JSON. Other models: anchors within +-2.2% of the median, not corrected.
+- TensorRT label agreement 0.0 for GCNet-S, GCNet-M and RDRNet-S-simple at every size: the engines build but give wrong labels, so their TensorRT times are left out (cause not found yet; PyTorch times stand). All other engines agree >= 0.99.
+- EoMT: TensorRT export refused for non-square inputs (known from the parse check): PyTorch only.
+- Correction: I wrote above that W1 costs the same as U. Measured, the warp costs +0.5 ms PyTorch and +1.3 ms TensorRT at 384 (grid_sample).
+
+| model | size | PyTorch ms | TensorRT ms | mIoU |
+|---|---|---|---|---|
+| ours_U | 384 | 13.52 | 9.37 | 76.2 |
+| ours_U | 416 | 16.54 | 10.90 | 76.9 |
+| ours_U | 448 | 18.78 | 12.46 | 77.5 |
+| ours_U | 512 | 25.73 | 17.35 | 78.8 |
+| ours_U | 576 | 35.13 | 23.24 | 79.5 |
+| ours_W1 | 384 | 14.02 | 10.65 | 77.0 |
+| ours_W1 | 416 | 16.86 | 12.35 | 77.5 |
+| ours_W1 | 448 | 19.18 | 13.97 | 78.5 |
+| ours_W1 | 512 | 26.51 | 19.07 | 79.0 |
+| ours_W1 | 576 | 35.88 | 25.07 | 79.6 |
+| ours_W2 | 384 | 14.74 | 11.41 | - |
+| ours_W2 | 416 | 17.75 | 13.32 | - |
+| ours_W2 | 448 | 20.08 | 14.51 | - |
+| ours_W2 | 512 | 27.51 | 19.41 | - |
+| ours_W2 | 576 | 36.70 | 25.49 | - |
+| bisenetv2 | 0.25 | 4.10 | 6.08 | 60.1 |
+| bisenetv2 | 0.375 | 6.31 | 7.15 | 67.8 |
+| bisenetv2 | 0.5 | 9.71 | 8.78 | 71.8 |
+| bisenetv2 | 0.75 | 19.56 | 13.65 | 75.0 |
+| bisenetv2 | 1 | 31.45 | 19.25 | 75.0 |
+| ddrnet23 | 0.25 | 5.00 | 3.77 | 61.3 |
+| ddrnet23 | 0.375 | 7.32 | 4.94 | 69.1 |
+| ddrnet23 | 0.5 | 11.17 | 6.72 | 73.8 |
+| ddrnet23 | 0.75 | 21.68 | 11.76 | 78.1 |
+| ddrnet23 | 1 | 35.15 | 18.79 | 79.9 |
+| ddrnet23_slim | 0.25 | 3.22 | 2.84 | 56.3 |
+| ddrnet23_slim | 0.375 | 4.17 | 3.33 | 65.1 |
+| ddrnet23_slim | 0.5 | 5.36 | 3.94 | 71.2 |
+| ddrnet23_slim | 0.75 | 9.55 | 6.11 | 76.1 |
+| ddrnet23_slim | 1 | 15.21 | 8.15 | 77.8 |
+| dfine_n | 0.25 | 4.38 | 3.40 | 59.7 |
+| dfine_n | 0.375 | 6.59 | 4.61 | 67.7 |
+| dfine_n | 0.5 | 9.89 | 6.33 | 72.9 |
+| dfine_n | 0.75 | 21.18 | 11.24 | 77.8 |
+| dfine_n | 1 | 35.72 | 15.72 | 78.0 |
+| dfine_s | 0.25 | 5.86 | 4.51 | 63.3 |
+| dfine_s | 0.375 | 9.77 | 6.78 | 71.2 |
+| dfine_s | 0.5 | 15.09 | 10.07 | 75.6 |
+| dfine_s | 0.75 | 32.74 | 19.37 | 79.9 |
+| dfine_s | 1 | 56.11 | 30.45 | 81.1 |
+| efficientvit_seg_b0 | 0.25 | 2.47 | 2.68 | 50.8 |
+| efficientvit_seg_b0 | 0.375 | 3.32 | 3.04 | 62.4 |
+| efficientvit_seg_b0 | 0.5 | 4.49 | 3.63 | 67.7 |
+| efficientvit_seg_b0 | 0.75 | 8.58 | 5.52 | 73.6 |
+| efficientvit_seg_b0 | 1 | 13.24 | 7.39 | 75.4 |
+| efficientvit_seg_b1 | 0.25 | 3.90 | 3.63 | 60.8 |
+| efficientvit_seg_b1 | 0.375 | 6.38 | 4.38 | 68.7 |
+| efficientvit_seg_b1 | 0.5 | 9.70 | 5.94 | 73.5 |
+| efficientvit_seg_b1 | 0.75 | 20.70 | 10.95 | 78.4 |
+| efficientvit_seg_b1 | 1 | 33.99 | 16.97 | 80.2 |
+| efficientvit_seg_b2 | 0.25 | 5.87 | 4.45 | 62.7 |
+| efficientvit_seg_b2 | 0.375 | 10.93 | 6.99 | 71.2 |
+| efficientvit_seg_b2 | 0.5 | 18.09 | 9.99 | 75.1 |
+| efficientvit_seg_b2 | 0.75 | 40.47 | 19.92 | 79.8 |
+| efficientvit_seg_b2 | 1 | 70.49 | 33.61 | 81.8 |
+| eomt_dinov3_vits16 | 0.25 | 10.27 | - | 57.4 |
+| eomt_dinov3_vits16 | 0.375 | 18.38 | - | 66.7 |
+| eomt_dinov3_vits16 | 0.5 | 31.53 | - | 72.2 |
+| eomt_dinov3_vits16 | 0.75 | 75.64 | - | 77.6 |
+| eomt_dinov3_vits16 | 1 | 152.98 | - | 78.7 |
+| gcnet_m | 0.25 | 5.74 | - | 53.3 |
+| gcnet_m | 0.375 | 8.13 | - | 64.3 |
+| gcnet_m | 0.5 | 11.85 | - | 71.5 |
+| gcnet_m | 0.75 | 22.65 | - | 77.1 |
+| gcnet_m | 1 | 36.27 | - | 78.8 |
+| gcnet_s | 0.25 | 3.38 | - | 52.0 |
+| gcnet_s | 0.375 | 4.25 | - | 62.7 |
+| gcnet_s | 0.5 | 5.40 | - | 68.7 |
+| gcnet_s | 0.75 | 9.52 | - | 74.8 |
+| gcnet_s | 1 | 15.02 | - | 76.8 |
+| pidnet_l | 0.25 | 7.70 | 4.93 | 56.8 |
+| pidnet_l | 0.375 | 11.59 | 7.09 | 65.9 |
+| pidnet_l | 0.5 | 18.28 | 10.21 | 73.1 |
+| pidnet_l | 0.75 | 35.76 | 18.32 | 79.2 |
+| pidnet_l | 1 | 60.09 | 30.95 | 80.8 |
+| pidnet_m | 0.25 | 6.11 | 4.24 | 56.5 |
+| pidnet_m | 0.375 | 8.94 | 5.84 | 66.1 |
+| pidnet_m | 0.5 | 13.60 | 7.99 | 72.1 |
+| pidnet_m | 0.75 | 26.91 | 13.66 | 78.2 |
+| pidnet_m | 1 | 44.02 | 22.21 | 80.1 |
+| pidnet_s | 0.25 | 3.76 | 3.03 | 53.5 |
+| pidnet_s | 0.375 | 4.91 | 3.72 | 62.8 |
+| pidnet_s | 0.5 | 6.56 | 4.49 | 70.0 |
+| pidnet_s | 0.75 | 11.79 | 6.93 | 77.1 |
+| pidnet_s | 1 | 19.01 | 9.81 | 78.8 |
+| rdrnet_s_simple | 0.25 | 3.18 | - | 54.1 |
+| rdrnet_s_simple | 0.375 | 4.10 | - | 63.2 |
+| rdrnet_s_simple | 0.5 | 5.22 | - | 69.2 |
+| rdrnet_s_simple | 0.75 | 9.24 | - | 74.9 |
+| rdrnet_s_simple | 1 | 14.59 | - | 76.6 |
+| sctnet_b_seg100 | 0.25 | 4.94 | 3.55 | 61.1 |
+| sctnet_b_seg100 | 0.375 | 6.91 | 4.64 | 69.4 |
+| sctnet_b_seg100 | 0.5 | 9.70 | 6.17 | 74.6 |
+| sctnet_b_seg100 | 0.75 | 18.63 | 10.11 | 79.2 |
+| sctnet_b_seg100 | 1 | 29.57 | 15.51 | 80.4 |
+| sctnet_b_seg50 | 0.25 | 4.79 | 3.55 | 64.2 |
+| sctnet_b_seg50 | 0.375 | 6.76 | 4.67 | 72.4 |
+| sctnet_b_seg50 | 0.5 | 9.59 | 6.22 | 76.1 |
+| sctnet_b_seg50 | 0.75 | 18.21 | 10.12 | 79.5 |
+| sctnet_b_seg50 | 1 | 28.32 | 15.42 | 79.7 |
+| sctnet_b_seg75 | 0.25 | 4.87 | 3.55 | 64.4 |
+| sctnet_b_seg75 | 0.375 | 6.90 | 4.69 | 72.3 |
+| sctnet_b_seg75 | 0.5 | 9.63 | 6.18 | 76.1 |
+| sctnet_b_seg75 | 0.75 | 18.64 | 10.13 | 79.7 |
+| sctnet_b_seg75 | 1 | 29.08 | 15.42 | 79.9 |
+| sctnet_s_seg50 | 0.25 | 3.21 | 2.86 | 59.6 |
+| sctnet_s_seg50 | 0.375 | 3.95 | 3.24 | 67.2 |
+| sctnet_s_seg50 | 0.5 | 4.94 | 3.78 | 72.6 |
+| sctnet_s_seg50 | 0.75 | 8.41 | 5.66 | 76.5 |
+| sctnet_s_seg50 | 1 | 12.62 | 7.03 | 76.4 |
+| sctnet_s_seg75 | 0.25 | 3.24 | 2.79 | 60.0 |
+| sctnet_s_seg75 | 0.375 | 4.00 | 3.24 | 67.5 |
+| sctnet_s_seg75 | 0.5 | 5.06 | 3.77 | 72.3 |
+| sctnet_s_seg75 | 0.75 | 8.52 | 5.56 | 76.4 |
+| sctnet_s_seg75 | 1 | 12.87 | 7.03 | 76.2 |
+| segformer_b0 | 0.25 | 5.21 | 3.79 | 55.4 |
+| segformer_b0 | 0.375 | 8.65 | 5.73 | 64.8 |
+| segformer_b0 | 0.5 | 14.66 | 8.21 | 70.3 |
+| segformer_b0 | 0.75 | 44.77 | 17.67 | 74.1 |
+| segformer_b0 | 1 | 89.35 | 34.35 | 74.4 |
+| segformer_b2 | 0.25 | 13.41 | 8.77 | 64.3 |
+| segformer_b2 | 0.375 | 25.19 | 17.20 | 71.8 |
+| segformer_b2 | 0.5 | 46.76 | 30.86 | 74.9 |
+| segformer_b2 | 0.75 | 150.20 | 70.25 | 79.3 |
+| segformer_b2 | 1 | 288.19 | 133.65 | 79.9 |
+| yolo26m_sem | 0.25 | 4.78 | 3.99 | 69.0 |
+| yolo26m_sem | 0.375 | 7.74 | 5.45 | 75.5 |
+| yolo26m_sem | 0.5 | 11.75 | 7.83 | 78.8 |
+| yolo26m_sem | 0.75 | 25.09 | 15.10 | 81.5 |
+| yolo26m_sem | 1 | 44.15 | 25.34 | 82.0 |
+| yolo26n_sem | 0.25 | 2.71 | 2.75 | 57.1 |
+| yolo26n_sem | 0.375 | 3.27 | 3.04 | 67.0 |
+| yolo26n_sem | 0.5 | 3.88 | 3.55 | 71.5 |
+| yolo26n_sem | 0.75 | 6.68 | 5.26 | 76.6 |
+| yolo26n_sem | 1 | 9.21 | 6.96 | 78.3 |
+| yolo26s_sem | 0.25 | 3.19 | 3.08 | 65.0 |
+| yolo26s_sem | 0.375 | 4.47 | 3.79 | 72.7 |
+| yolo26s_sem | 0.5 | 5.98 | 4.72 | 76.4 |
+| yolo26s_sem | 0.75 | 11.31 | 7.75 | 79.4 |
+| yolo26s_sem | 1 | 18.08 | 11.44 | 80.8 |
+
+Equal time: ours against U interpolated at the same ms, and the best baseline at or under the same ms.
+
+| ours | size | dev mIoU | PyTorch ms | U at same ms | best baseline (PyTorch) | TensorRT ms | U at same ms | best baseline (TensorRT) |
+|---|---|---|---|---|---|---|---|---|
+| ours_U | 384 | 76.2 | 13.52 | 76.2 | yolo26s_sem@0.75 79.4 (11.3 ms) | 9.37 | 76.2 | yolo26s_sem@0.75 79.4 (7.7 ms) |
+| ours_U | 416 | 76.9 | 16.54 | 76.9 | yolo26s_sem@0.75 79.4 (11.3 ms) | 10.90 | 76.9 | sctnet_b_seg75@0.75 79.7 (10.1 ms) |
+| ours_U | 448 | 77.5 | 18.78 | 77.5 | yolo26s_sem@1 80.8 (18.1 ms) | 12.46 | 77.5 | yolo26s_sem@1 80.8 (11.4 ms) |
+| ours_U | 512 | 78.8 | 25.73 | 78.8 | yolo26m_sem@0.75 81.5 (25.1 ms) | 17.35 | 78.8 | yolo26m_sem@0.75 81.5 (15.1 ms) |
+| ours_U | 576 | 79.5 | 35.13 | 79.5 | yolo26m_sem@0.75 81.5 (25.1 ms) | 23.24 | 79.5 | yolo26m_sem@0.75 81.5 (15.1 ms) |
+| ours_W1 | 384 | 77.0 | 14.02 | 76.3 | yolo26s_sem@0.75 79.4 (11.3 ms) | 10.65 | 76.8 | sctnet_b_seg75@0.75 79.7 (10.1 ms) |
+| ours_W1 | 416 | 77.5 | 16.86 | 77.0 | yolo26s_sem@0.75 79.4 (11.3 ms) | 12.35 | 77.5 | yolo26s_sem@1 80.8 (11.4 ms) |
+| ours_W1 | 448 | 78.5 | 19.18 | 77.6 | yolo26s_sem@1 80.8 (18.1 ms) | 13.97 | 77.9 | yolo26s_sem@1 80.8 (11.4 ms) |
+| ours_W1 | 512 | 79.0 | 26.51 | 78.8 | yolo26m_sem@0.75 81.5 (25.1 ms) | 19.07 | 79.0 | yolo26m_sem@0.75 81.5 (15.1 ms) |
+| ours_W1 | 576 | 79.6 | 35.88 | - | yolo26m_sem@0.75 81.5 (25.1 ms) | 25.07 | - | yolo26m_sem@0.75 81.5 (15.1 ms) |
+| ours_W2 | 384 | - | 14.74 | 76.5 | yolo26s_sem@0.75 79.4 (11.3 ms) | 11.41 | 77.1 | sctnet_b_seg75@0.75 79.7 (10.1 ms) |
+| ours_W2 | 416 | - | 17.75 | 77.2 | yolo26s_sem@0.75 79.4 (11.3 ms) | 13.32 | 77.7 | yolo26s_sem@1 80.8 (11.4 ms) |
+| ours_W2 | 448 | - | 20.08 | 77.8 | yolo26s_sem@1 80.8 (18.1 ms) | 14.51 | 78.0 | yolo26s_sem@1 80.8 (11.4 ms) |
+| ours_W2 | 512 | - | 27.51 | 78.9 | yolo26m_sem@0.75 81.5 (25.1 ms) | 19.41 | 79.0 | yolo26m_sem@0.75 81.5 (15.1 ms) |
+| ours_W2 | 576 | - | 36.70 | - | yolo26m_sem@0.75 81.5 (25.1 ms) | 25.49 | - | yolo26m_sem@1 82.0 (25.3 ms) |
+
+Reading: at every height our models are 2.4 to 3 points below the best baseline at or under the same T4 time, in PyTorch and in TensorRT (YOLO26s/m, SCTNet-B). W1 at equal time over U: +0.7 in PyTorch, +0.2 in TensorRT (one seed each). The dev/val difference does not explain a gap of this size.
