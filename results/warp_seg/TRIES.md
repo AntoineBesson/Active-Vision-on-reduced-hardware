@@ -145,7 +145,24 @@ finished normally. Dev mIoU (same 408 dev frames) by height:
 
 The learned warp loses about 2 points to U at every height, and costs more on the T4 (+1.2 ms PyTorch, +2.0 ms
 TensorRT at 384, env-s1). W3 is better than W2 by about 1 point: the geometry-aware inputs hurt here.
-W4 (OHEM) is still training.
+
+## Task 5 W4 (OHEM) and Task 6 U-Distill, 2026-12-22
+W4: job 1173725, 3090, 5.48 h. U-Distill: job 1175319, 3090, 3.98 h. Both 160 epochs, finished normally. Dev mIoU:
+
+| height | 384 | 416 | 448 | 512 | 576 | 768 | 1024 |
+|---|---|---|---|---|---|---|---|
+| U-multi | 76.20 | 76.90 | 77.53 | 78.75 | 79.48 | 80.27 | 79.50 |
+| W4 | 76.05 | 75.48 | 77.23 | 77.78 | 78.30 | 78.44 | 78.81 |
+| U-Distill | 77.38 | 77.48 | 78.64 | 79.53 | 80.24 | 80.82 | 80.52 |
+| W4 - U | -0.15 | -1.42 | -0.30 | -0.97 | -1.18 | -1.83 | -0.69 |
+| U-Distill - U | +1.18 | +0.58 | +1.11 | +0.78 | +0.76 | +0.55 | +1.02 |
+
+## HS-multi (Gate 0b candidate), 2026-12-22
+U with `--stem-scale 2` (ViT at the height, detail stem + fpn4 at 2x), heights 224/256/288/320, eval 224-384,
+batch 8, code `claude/project-thread-e12h1n` ad20e46 in ~/avrh-ws16. Smoke 1177049 (60 steps, 3090): 49 tests
+passed, peak 8.01 GiB allocated / 9.54 GiB reserved. HS-multi job 1177050 started 17:04 Paris after W4, ~50 s
+per epoch. A resubmission with heights 256-384 was asked at 17:14 but HS-multi had already started, so nothing
+was changed.
 
 ## Task 6, T4 envelope, full session env-s1, 2026-12-21/22
 
