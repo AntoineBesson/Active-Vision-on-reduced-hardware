@@ -110,6 +110,55 @@ def fit(rows):
     return coef, X, y
 
 
+# env-s1 (heat-corrected table of results/warp_seg/TRIES.md): U's latency per engine, and the bars.
+HEIGHTS = np.array([384, 416, 448, 512, 576])
+U_MS = {"PyTorch": np.array([13.52, 16.54, 18.78, 25.73, 35.13]), "TensorRT": np.array([9.37, 10.90, 12.46, 17.35, 23.24])}
+DEV = {"U": np.array([76.20, 76.90, 77.53, 78.75, 79.48]), "U-Distill": np.array([77.38, 77.48, 78.64, 79.53, 80.24])}
+DEV_768 = {"U": 80.27, "U-Distill": 80.82}
+BARS = {"PyTorch": [(9.21, 78.3), (11.31, 79.4), (18.08, 80.8)], "TensorRT": [(6.96, 78.3), (7.75, 79.4), (11.44, 80.8)]}
+# SCTNet-B-Seg75: scale -> val mIoU
+SCTNET_B = {0.25: 64.4, 0.375: 72.3, 0.5: 76.1, 0.75: 79.7, 1.0: 79.9}
+
+
+def review_tables():
+    """Follow-up to the 2026-12-22 adversarial review: distillation, TensorRT, dense-CNN fallback."""
+    curve = {r: np.polyfit(np.log(HEIGHTS), a, 1) for r, a in DEV.items()}
+    acc = lambda r, h: float(np.polyval(curve[r], np.log(h)))  # noqa: E731
+    print("\n== Accuracy curves (dev)")
+    for r, c in curve.items():
+        res = np.abs(np.polyval(c, np.log(HEIGHTS)) - DEV[r]).max()
+        print(f"  {r}: {c[1]:.1f} + {c[0]:.2f} ln h, max residual {res:.2f}")
+
+    print("\n== Points missing at each bar, as built (latency = quadratic in tokens, fitted per engine on U)")
+    n = 2 * HEIGHTS ** 2 / PATCH ** 2
+    grid = np.arange(192, 769)
+    for eng, ms in U_MS.items():
+        lat = np.polyfit(n, ms, 2)
+        for t, bar in BARS[eng]:
+            h = grid[np.polyval(lat, 2 * grid ** 2 / PATCH ** 2) <= t].max()
+            print(f"  {eng} {t} ms, bar {bar}: height {h}; "
+                  + "; ".join(f"{r} short by {bar - acc(r, h):.1f}" for r in DEV))
+
+    print("\n== Same with free attention and free decoder (PyTorch heights of the budget bound)")
+    for h, bar in ((384, 78.3), (448, 79.4), (576, 80.8)):
+        print(f"  height {h}, bar {bar}: " + "; ".join(f"{r} short by {bar - acc(r, h):.1f}" for r in DEV))
+
+    print("\n== Share of the ViT(h) -> ViT(2h) gap the detail stem must recover")
+    for r in DEV:
+        for h, bar in ((256, 78.3), (320, 79.4), (384, 80.8)):
+            hi = np.interp(np.log(2 * h), np.log([512, 576, 768]), [*DEV[r][3:], DEV_768[r]])
+            print(f"  {r} {h}/{2*h}: {acc(r, h):.1f} -> {hi:.1f}, bar {bar}: {(bar - acc(r, h)) / (hi - acc(r, h)):.0%}")
+
+    print("\n== Dense-CNN fallback: points needed above SCTNet-B's val accuracy at the same input scale")
+    px = FRAME[0] * FRAME[1] / 1e6
+    ls, la = np.log(list(SCTNET_B)), list(SCTNET_B.values())
+    for eng, costs in (("PyTorch", (10, 12.5, 15)), ("TensorRT", (6, 7, 8))):
+        for c in costs:
+            for t, bar in BARS[eng][1:]:
+                sc = min(1.0, math.sqrt(t / c / px))
+                print(f"  {eng} {c} ms/Mpx, {t} ms: scale {sc:.2f}, needs {bar - np.interp(np.log(sc), ls, la):+.1f}")
+
+
 def main():
     print("== Parameters (BN folded)")
     vit, stem, dec, sp = params()
@@ -211,6 +260,7 @@ def main():
     f64 = features(256, 512, 12) @ coef
     DEC = 128
     print(f"  {f128:.2f} -> {f64:.2f} ms (saves {f128 - f64:.2f})")
+    review_tables()
 
 
 if __name__ == "__main__":
