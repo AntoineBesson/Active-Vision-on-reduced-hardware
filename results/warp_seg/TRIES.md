@@ -407,3 +407,11 @@ run, since 320 is one of its training heights; only its 384 score (74.76) is inf
   scored or trained at 320, so this is an estimate.
 - HS-Distill needs 78.6 at 320 not to stop, i.e. +4.4 over HS-multi. Distillation gave U +0.6 to +1.2 at 384-576.
 - One seed; the training heights (224-320) are lower than U's (384-576).
+
+## Our convolutional network (`ConvSegNet`), Gate 1 set 2026-12-22 before any timing
+Antoine, 2026-12-22: HS-Distill cancelled (jobs 1177535/1177536, never started); design our own conv net, and time it with the
+horizon warp too. Encoders with public ImageNet weights: HGNetV2-B2/B4, RepVGG-A0/A1, ResNet-18d; decoder at 1/8, width 128, 96
+where 128 does not pass; U and W1; heights 640 / 768 / 896. Notebook `convnet_gate1_colab.ipynb`, rule in `scripts/convnet_gate1.py`:
+- Point A: height >= 640, PyTorch <= 11.3 ms and TensorRT <= 7.75 ms. Point B: height >= 768, <= 18.1 ms and <= 11.4 ms.
+- Times are scaled to env-s1 heat by the PIDNet-S full-size anchor (19.28 / 9.83 ms). Both engines must pass.
+- Nothing passes: stop. Gate 2 (at most two training runs): A win 79.4, stop < 78.1; B win 80.8, stop < 79.7 (dev mIoU).

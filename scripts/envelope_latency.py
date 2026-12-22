@@ -55,6 +55,7 @@ from scripts.gate0_warp_dinov3 import FRAME, FULL, HEIGHTS, QUICK, _interleaved,
 SCALES = (0.25, 0.375, 0.5, 0.75, 1.0)
 ANCHORS = ("pidnet_s@0.75", "pidnet_s@1")
 OURS = ("ours_U", "ours_W1", "ours_W2")
+CONV_WIDTHS, CONV_HEIGHTS = (128, 96), (640, 768, 896)  # ConvSegNet, plan of 2026-12-22
 MODELS_FILE = REPO_ROOT / "configs" / "envelope_baselines.json"
 SPECS_FILE = REPO_ROOT / "configs" / "envelope_mmseg_specs.json"
 
@@ -131,7 +132,16 @@ def all_parts() -> List[str]:
     return [e["name"] for e in json.loads(MODELS_FILE.read_text())["models"]] + list(OURS)
 
 
+def conv_parts() -> List[str]:
+    """Our convolutional candidates, ``conv_<U|W1>_<encoder>_<decoder width>``; not in ``all_parts``."""
+    from warp_seg.convseg import ENCODERS
+
+    return [f"conv_{m}_{e}_{w}" for w in CONV_WIDTHS for e in ENCODERS for m in ("U", "W1")]
+
+
 def sizes(part: str, quick: bool = False) -> Tuple[float, ...]:
+    if part.startswith("conv_"):
+        return CONV_HEIGHTS[:1] if quick else CONV_HEIGHTS
     if part in OURS:
         return (384, 512) if quick else HEIGHTS
     return (0.5, 1.0) if quick else SCALES
@@ -260,11 +270,19 @@ def _move_plain_tensors(net: nn.Module, like: torch.Tensor) -> None:
 
 def build(part: str, size: float, device: str, dtype: torch.dtype, ext: Path):
     """``(pre, core, info)``; ``pre(frame)`` returns the tuple of ``core``'s inputs."""
-    if part in OURS:
-        from warp_seg.model import WarpDINOv3SegNet
-
+    if part in OURS or part.startswith("conv_"):
         h = int(size)
-        net = WarpDINOv3SegNet(mode=part[5:], warp_hw=(h, 2 * h)).eval().fuse_bn().to(device=device, dtype=dtype).eval()
+        if part in OURS:
+            from warp_seg.model import WarpDINOv3SegNet
+
+            net: nn.Module = WarpDINOv3SegNet(mode=part[5:], warp_hw=(h, 2 * h))
+        else:
+            from warp_seg.convseg import ConvSegNet
+
+            mode, rest = part[5:].split("_", 1)
+            encoder, width = rest.rsplit("_", 1)
+            net = ConvSegNet(mode=mode, warp_hw=(h, 2 * h), encoder=encoder, dec_ch=int(width))
+        net = net.eval().fuse_bn().to(device=device, dtype=dtype).eval()
         core: nn.Module = OursCore(net)
         front = net.front
 
@@ -463,14 +481,14 @@ def trt_case(part: str, size: float, frame: torch.Tensor, ext: Path, work: Path,
 
 
 def run_part(part: str, levels: List[str], quick: bool, telemetry, cfg, ext: Path, work: Path, engine_dir: Path,
-             gpu_key: str, max_live: int = 7) -> Dict[str, Any]:
+             gpu_key: str, max_live: int = 7, only_sizes: Optional[Tuple[float, ...]] = None) -> Dict[str, Any]:
     """Time one model: per level, its sizes and the anchors of that level in the same rounds."""
     torch.manual_seed(0)
     frame = torch.rand(1, 3, *FRAME, device="cuda").half()
     total = torch.cuda.get_device_properties(0).total_memory
     records: Dict[str, Dict[str, Any]] = {}
     for level in levels:
-        todo = [f"{part}@{s:g}" for s in sizes(part, quick)]
+        todo = [f"{part}@{s:g}" for s in (only_sizes or sizes(part, quick))]
         sub = 0
         while todo:
             configs: Dict[str, Callable] = {}
@@ -552,6 +570,7 @@ def main(argv: Optional[List[str]] = None) -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--session", default="dev")
     p.add_argument("--parts", default="all", help="comma-separated models, or 'all'")
+    p.add_argument("--sizes", default=None, help="comma-separated sizes to time instead of each part's own list")
     p.add_argument("--levels", default="torch,trt",
                    help="torch, trt; 'parse' = export and TensorRT's parser only, no engine (GPUs TensorRT refuses)")
     p.add_argument("--out", default=str(REPO_ROOT / "experiments" / "warp_seg" / "envelope_t4"))
@@ -586,7 +605,7 @@ def main(argv: Optional[List[str]] = None) -> None:
         env["tensorrt"] = tensorrt.__version__
     torch.backends.cudnn.benchmark = True
     parts = all_parts() if a.parts == "all" else a.parts.split(",")
-    unknown = [x for x in parts if x not in all_parts()]
+    unknown = [x for x in parts if x not in (*all_parts(), *conv_parts())]
     if unknown:
         raise SystemExit(f"unknown parts {unknown}")
     out = Path(a.out).expanduser() / a.session
@@ -601,7 +620,8 @@ def main(argv: Optional[List[str]] = None) -> None:
             print(f"== {part}", flush=True)
             started = _dt.datetime.now().isoformat(timespec="seconds")
             cases = run_part(part, levels, a.quick, tel, cfg, Path(a.ext).expanduser(), work, engines,
-                             f"{env.get('gpu')}|{env.get('driver')}")
+                             f"{env.get('gpu')}|{env.get('driver')}",
+                             only_sizes=tuple(float(v) for v in a.sizes.split(",")) if a.sizes else None)
             res = {"session": a.session, "part": part, "started": started,
                    "finished": _dt.datetime.now().isoformat(timespec="seconds"), "quick": a.quick, "protocol": cfg,
                    "frame": list(FRAME), "environment": env, "cases": cases}

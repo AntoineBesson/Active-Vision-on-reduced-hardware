@@ -1,0 +1,121 @@
+"""``ConvSegNet``: our own convolutional network (plan of 2026-12-22), teachers at training time only.
+
+    frame -> front end (U | W1) -> normalise -> ImageNet-pretrained conv encoder (timm; 1/8, 1/16, 1/32)
+      -> context block on 1/32 (pooling pyramid + global mean) -> top-down 3x3 decoder to 1/8
+      -> classes -> upsample (U) or unwarp (W1) -> argmax
+
+No attention and no depthwise convolution of ours: wide dense 3x3 kernels are what the T4 runs best.
+Same frame-in / labels-out contract as ``WarpDINOv3SegNet``, so both are timed by the same code.
+"""
+
+from __future__ import annotations
+
+from typing import List, Optional, Tuple
+
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+from .frontend import StaticWarp, UniformView, WarpOut, horizon_prior, unwarp_labels
+from .model import IMAGENET_MEAN, IMAGENET_STD, conv_bn_act, fuse_conv_bn_sequential
+
+__all__ = ["ConvSegNet", "ENCODERS"]
+
+#: short name -> timm model with public ImageNet weights
+ENCODERS = {
+    "hgnetv2_b2": "hgnetv2_b2.ssld_stage2_ft_in1k",
+    "repvgg_a0": "repvgg_a0.rvgg_in1k",
+    "resnet18d": "resnet18d.ra2_in1k",
+    "repvgg_a1": "repvgg_a1.rvgg_in1k",
+    "hgnetv2_b4": "hgnetv2_b4.ssld_stage2_ft_in1k",
+}
+
+
+class Context(nn.Module):
+    """Three chained 5x5 max pools (as SPPF) and the global mean, merged by a 1x1 convolution."""
+
+    def __init__(self, cin: int, ch: int):
+        super().__init__()
+        self.reduce = conv_bn_act(cin, ch, 1)
+        self.merge = conv_bn_act(5 * ch, ch, 1)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        x = self.reduce(x)
+        out = [x]
+        for _ in range(3):
+            out.append(F.max_pool2d(out[-1], 5, stride=1, padding=2))
+        out.append(x.mean((2, 3), keepdim=True).expand_as(x))
+        return self.merge(torch.cat(out, dim=1))
+
+
+class ConvSegNet(nn.Module):
+    def __init__(self, mode: str = "U", warp_hw: Tuple[int, int] = (640, 1280),
+                 frame_hw: Tuple[int, int] = (1024, 2048), encoder: str = "hgnetv2_b2", dec_ch: int = 128,
+                 num_classes: int = 19, pretrained: bool = False,
+                 prior: Optional[Tuple[torch.Tensor, torch.Tensor]] = None):
+        super().__init__()
+        import timm
+
+        if mode not in ("U", "W1"):
+            raise ValueError(f"ConvSegNet: mode {mode!r} not in U, W1")
+        if encoder not in ENCODERS:
+            raise ValueError(f"encoder {encoder!r} not in {sorted(ENCODERS)}")
+        self.mode, self.encoder_name, self.dec_ch = mode, encoder, int(dec_ch)
+        self.frame_hw = tuple(int(v) for v in frame_hw)
+        self.warp_hw = tuple(int(v) for v in warp_hw)
+        if any(v % 32 for v in self.warp_hw):
+            raise ValueError(f"warp_hw {self.warp_hw} must be multiples of 32")
+        if mode == "U":
+            self.front: nn.Module = UniformView(self.frame_hw, self.warp_hw)
+        else:
+            dy, dx = prior if prior is not None else horizon_prior()
+            self.front = StaticWarp(self.frame_hw, self.warp_hw, torch.as_tensor(dy).float(),
+                                    torch.as_tensor(dx).float())
+        self.register_buffer("mean", torch.tensor(IMAGENET_MEAN).view(1, 3, 1, 1), persistent=False)
+        self.register_buffer("std", torch.tensor(IMAGENET_STD).view(1, 3, 1, 1), persistent=False)
+        self.encoder = timm.create_model(ENCODERS[encoder], pretrained=pretrained, features_only=True,
+                                         out_indices=(-3, -2, -1))
+        if self.encoder.feature_info.reduction() != [8, 16, 32]:
+            raise ValueError(f"{encoder}: features at 1/{self.encoder.feature_info.reduction()}, need 1/8, 1/16, 1/32")
+        c8, c16, c32 = self.encoder.feature_info.channels()
+        self.context = Context(c32, self.dec_ch)
+        self.lat16, self.lat8 = conv_bn_act(c16, self.dec_ch, 1), conv_bn_act(c8, self.dec_ch, 1)
+        self.fuse16, self.fuse8 = conv_bn_act(self.dec_ch, self.dec_ch, 3), conv_bn_act(self.dec_ch, self.dec_ch, 3)
+        self.cls = nn.Conv2d(self.dec_ch, num_classes, 1)
+
+    def features(self, image: torch.Tensor) -> List[torch.Tensor]:
+        """Encoder features at 1/8, 1/16, 1/32 (what a teacher's features would be compared with)."""
+        return self.encoder((image - self.mean.to(image.dtype)) / self.std.to(image.dtype))
+
+    def logits(self, frame: torch.Tensor) -> Tuple[torch.Tensor, WarpOut]:
+        w = self.front(frame)
+        f8, f16, f32 = self.features(w.image)
+        x = self.context(f32)
+        x = self.fuse16(self.lat16(f16) + F.interpolate(x, size=f16.shape[-2:], mode="bilinear", align_corners=False))
+        x = self.fuse8(self.lat8(f8) + F.interpolate(x, size=f8.shape[-2:], mode="bilinear", align_corners=False))
+        return self.cls(x), w
+
+    def forward(self, frame: torch.Tensor) -> torch.Tensor:
+        logits, w = self.logits(frame)
+        return unwarp_labels(logits, w.grid, self.frame_hw)
+
+    def fuse_bn(self) -> "ConvSegNet":
+        """Deployment form: RepVGG branches merged, every BatchNorm folded into its convolution (exact)."""
+        from torch.fx.experimental.optimization import fuse
+
+        self.eval()
+        for m in list(self.encoder.modules()):
+            if hasattr(m, "reparameterize"):
+                m.reparameterize()
+        self.encoder = fuse(self.encoder)
+        for name in ("context", "lat16", "lat8", "fuse16", "fuse8"):
+            m = getattr(self, name)
+            setattr(self, name, fuse_conv_bn_sequential(nn.Sequential(m))[0])
+        left = [n for n, m in self.named_modules() if isinstance(m, nn.BatchNorm2d)]
+        if left:
+            raise RuntimeError(f"BatchNorms not folded: {left[:5]}")
+        return self
+
+    def describe(self) -> dict:
+        return {"variant": "convseg", "mode": self.mode, "encoder": self.encoder_name, "dec_ch": self.dec_ch,
+                "warp_hw": list(self.warp_hw), "params_m": sum(p.numel() for p in self.parameters()) / 1e6}
