@@ -131,6 +131,22 @@ Job 1173722, 3090, 3.09 h, 160 epochs, finished normally. Dev mIoU (tubingen, we
 (Corrected in the env-s1 section below: the warp is not free on the T4, +0.5 ms PyTorch and +1.3 ms TensorRT at 384.)
 One seed each: differences of a few tenths are within run-to-run noise. W* is chosen once W2 and W4 are in.
 
+## Task 5, W2 and W3 (learned 1-D warp), 2026-12-22
+W2: job 1173723, 3090, 5.10 h. W3 (W2 without geometry-aware RoPE): job 1173724, 3090, 4.78 h. Both 160 epochs,
+finished normally. Dev mIoU (same 408 dev frames) by height:
+
+| height | 384 | 416 | 448 | 512 | 576 | 768 | 1024 |
+|---|---|---|---|---|---|---|---|
+| U-multi | 76.20 | 76.90 | 77.53 | 78.75 | 79.48 | 80.27 | 79.50 |
+| W2 | 74.37 | 74.77 | 75.94 | 76.78 | 77.52 | 77.99 | 77.24 |
+| W3 | 75.24 | 76.55 | 77.89 | 77.85 | 78.48 | 79.54 | 78.20 |
+| W2 - U | -1.83 | -2.13 | -1.59 | -1.97 | -1.96 | -2.28 | -2.26 |
+| W3 - U | -0.96 | -0.35 | +0.36 | -0.90 | -1.00 | -0.73 | -1.30 |
+
+The learned warp loses about 2 points to U at every height, and costs more on the T4 (+1.2 ms PyTorch, +2.0 ms
+TensorRT at 384, env-s1). W3 is better than W2 by about 1 point: the geometry-aware inputs hurt here.
+W4 (OHEM) is still training.
+
 ## Task 6, T4 envelope, full session env-s1, 2026-12-21/22
 
 Colab T4 (Pro), driver 580.82.07, torch 2.14.1+cu130, TensorRT 10.13.3.9; 28 models, 18:14 to 03:37 Paris, one run, no restart.
