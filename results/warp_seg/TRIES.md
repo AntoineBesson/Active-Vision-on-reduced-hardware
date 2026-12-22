@@ -307,3 +307,9 @@ Equal time: ours against U interpolated at the same ms, and the best baseline at
 | ours_W2 | 576 | - | 36.70 | - | yolo26m_sem@0.75 81.5 (25.1 ms) | 25.49 | - | yolo26m_sem@1 82.0 (25.3 ms) |
 
 Reading: at every height our models are 2.4 to 3 points below the best baseline at or under the same T4 time, in PyTorch and in TensorRT (YOLO26s/m, SCTNet-B). W1 at equal time over U: +0.7 in PyTorch, +0.2 in TensorRT (one seed each). The dev/val difference does not explain a gap of this size.
+
+## Gate 0b on the T4 (Colab), 2026-12-22, session g0b-s1
+Notebook `gate0b_variants_colab.ipynb` from `claude/project-thread-e12h1n` (4d36834), Run all, about 15 min, all 4 parts in CUDA graphs (no eager fallback), 34 CPU tests passed.
+Same T4 type as env-s1 (driver 580.82.07, torch 2.14.1+cu130), random weights, PyTorch FP16 only (no TensorRT in this script).
+Result: `results/warp_seg/gate0b/gate0_g0b-s1.json`. PIDNet-S full-size anchor 16.9 ms (ref part, GPU still cool) to 19.3 ms (depth part, hot): compare across parts only through the anchor.
+Note: ConvNeXt-T W1 at 384 (11.7 ms raw) is faster than ConvNeXt-T U at 384 (14.4 ms raw); not explained yet, to be checked in the script.
