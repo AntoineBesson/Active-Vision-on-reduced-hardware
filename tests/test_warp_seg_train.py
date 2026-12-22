@@ -318,3 +318,10 @@ def test_gate1_cli_exit_code(tmp_path):
     with pytest.raises(SystemExit) as e:
         tws.main(["gate1", "--multi", str(tmp_path / "bad"), "--single", str(tmp_path / "s")])
     assert e.value.code == 3
+
+
+def test_monitoring_stays_inside_the_training_heights():
+    from scripts.train_warp_seg import monitor_height
+
+    assert monitor_height([384, 416, 448, 512, 576]) == 512
+    assert monitor_height([224, 256, 288, 320]) == 320

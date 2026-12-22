@@ -51,6 +51,11 @@ def _model(cfg: TrainConfig, checkpoint: str = None, pretrained: bool = None) ->
                             checkpoint_path=checkpoint)
 
 
+def monitor_height(heights) -> int:
+    """Height of the in-training dev monitoring: 512 when the run trains there, else its largest height."""
+    return 512 if 512 in heights else max(heights)
+
+
 def _device() -> str:
     return "cuda" if torch.cuda.is_available() else "cpu"
 
@@ -58,7 +63,7 @@ def _device() -> str:
 def cmd_train(a) -> None:
     split = load_split(a.split) if a.split else load_split()
     cfg = TrainConfig(name=a.name, mode=a.mode, head=a.head, depth=a.depth, heights=_ints(a.heights),
-                      stem_scale=a.stem_scale,
+                      stem_scale=a.stem_scale, eval_height=monitor_height(_ints(a.heights)),
                       epochs=a.epochs, batch=a.batch, lr_backbone=a.lr_backbone, lr_head=a.lr_head,
                       layer_decay=a.layer_decay, weight_decay=a.weight_decay, warmup_epochs=a.warmup_epochs,
                       seed=a.seed, pretrained=not a.no_pretrained, eval_every=a.eval_every,
