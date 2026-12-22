@@ -36,3 +36,19 @@ TensorRT deployment check added 2026-12-21 (Antoine): final T4 sessions also tim
 engines; a Pareto/record claim needs the win under TensorRT as well. PyTorch FP16 stays the gate.
 Baseline set extended 2026-12-21 (Antoine, before any val read of our models): YOLO26-sem n/s/m and
 EfficientViT-Seg B0/B1/B2 join the hull of criterion 2.
+
+## Detail-stem run (HS-multi) gates, pre-registered 2026-12-22 before any HS-multi result
+Network: U with `--stem-scale 2` (`HiResStemNet`, Gate 0b): ViT-S/16 at the height, detail stem and fpn4 decoder at 2x it.
+Heights changed before the run (Antoine, 2026-12-22, aiming for accuracy): trained at ViT 256 / 288 / 320 / 384 (384
+replaces 224), stem up to 768x1536. Everything else as U-multi (160 epochs, batch 8, CE, seed 0).
+Two gates, dev mIoU, read at the end of training from one checkpoint:
+
+| ViT / stem height | T4 PyTorch ms | win | stop below |
+|---|---|---|---|
+| 320 / 640 | 13.3 | 79.4 (YOLO26s 0.75) | 77.5 |
+| 384 / 768 | 19.1 | 80.8 (YOLO26s 1.0) | 78.9 |
+
+- Stop values: what today's U scores with about 40% more time. Between stop and win: not decided by the rule, Antoine's call.
+- 256 / 512 (9.4 ms) and 288 / 576 are scored for information only.
+- The win values are baseline scores on official val, ours are on the dev cities: a win here is provisional until confirmed on val.
+- Times are Gate 0b (one session), scaled to env-s1 heat.
