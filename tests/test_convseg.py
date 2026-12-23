@@ -99,5 +99,87 @@ def test_narrow_decoder_only_where_the_wide_one_does_not_pass():
     assert set(g1.survivors(rows, 128)) == {"conv_a_128", "conv_b_128"}
 
 
+def test_height_switch_keeps_weights_and_state_dict():
+    net = ConvSegNet(mode="W1", warp_hw=(64, 128), frame_hw=FRAME, dec_ch=32).eval()
+    x, keys = torch.rand(1, 3, *FRAME), list(net.state_dict())
+    with torch.no_grad():
+        ref = net.logits(x)[0]
+        assert net.set_warp_hw((96, 192)).logits(x)[0].shape[-2:] == (12, 24)
+        assert list(net.state_dict()) == keys
+        assert torch.equal(net.set_warp_hw((64, 128)).logits(x)[0], ref)
+    with pytest.raises(ValueError, match="multiples of 32"):
+        net.set_warp_hw((80, 160))
+
+
+def _distiller(**kw):
+    from warp_seg.distill import FeatureDistiller
+
+    return FeatureDistiller((8, 16), "vit_small_patch16_dinov3", pretrained=False, depth=1, **kw)
+
+
+def test_feature_loss_is_zero_on_the_teacher_and_trains_only_the_projections():
+    d = _distiller()
+    img = torch.rand(2, 3, 64, 128)
+    t = d.target(img)
+    assert t.shape == (2, 384, 4, 8) and not t.requires_grad
+    names = {n for n, _ in d.named_parameters()}
+    assert names == {f"proj.{i}.{k}" for i in (0, 1) for k in ("weight", "bias")} == set(d.state_dict())
+    d.train()
+    assert not d._teacher[0].training
+    half = torch.nn.functional.interpolate(t, size=(2, 4), mode="bilinear", antialias=True)
+    d.proj = torch.nn.ModuleList([torch.nn.Identity(), torch.nn.Identity()])
+    assert float(d(img, 3 * t, 5 * half)) == pytest.approx(0, abs=1e-5)  # scale does not matter
+    assert float(d(img, -t, -half)) == pytest.approx(2, abs=1e-5)
+
+
+def test_teacher_input_is_capped():
+    seen = []
+    d = _distiller(max_height=32)
+    forward = d._teacher[0].forward_features
+    d._teacher[0].forward_features = lambda x: (seen.append(tuple(x.shape[-2:])), forward(x))[1]
+    assert d.target(torch.rand(1, 3, 96, 192)).shape[-2:] == (2, 4) and seen == [(32, 64)]
+
+
+@pytest.mark.parametrize("extra", [[], ["--feat-teacher", "vit_small_patch16_dinov3"], ["--mode", "W1"]])
+def test_train_resume_eval(tmp_path, extra, monkeypatch):
+    import json
+
+    from scripts import train_warp_seg as tws
+    from tests.test_warp_seg_train import _fake_cityscapes
+    from warp_seg.data import CityscapesFine
+
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    cs, run, split = tmp_path / "cs", tmp_path / "run", tmp_path / "split.json"
+    _fake_cityscapes(cs, ["aachen", "bochum", "zurich"])
+    split.write_text(json.dumps({"train": ["aachen", "bochum"], "dev": ["zurich"]}))
+    args = ["train", "--name", "c", "--encoder", "hgnetv2_b2", "--dec-ch", "32", "--heights", "32,64", "--batch", "2",
+            "--frame-hw", "64,128", "--no-pretrained", "--cityscapes", str(cs), "--split", str(split), "--run-dir",
+            str(run), "--workers", "0", "--eval-every", "0", "--epochs", "2", "--warmup-epochs", "1", *extra]
+    steps = len(CityscapesFine(cs, ["aachen", "bochum"])) // 2
+    tws.main(args + ["--max-steps", str(steps)])  # one epoch, then resume
+    assert ("feat" in torch.load(run / "ckpt_last.pt", weights_only=False)) == ("--feat-teacher" in extra)
+    tws.main(args + ["--eval-heights", "32,64"])
+    log = [json.loads(line) for line in (run / "log.jsonl").read_text().splitlines()][-1]
+    assert log["step"] == 2 * steps
+    assert log["loss"] == pytest.approx(log["seg_loss"] + 0.5 * log.get("feat_loss", 0.0), rel=1e-4)
+    assert ("feat_loss" in log) == ("--feat-teacher" in extra)
+    assert set(json.loads((run / "dev_eval.json").read_text())["heights"]) == {"32", "64"}
+    names = set(torch.load(run / "weights.pt", weights_only=False)["state_dict"])
+    assert not [n for n in names if "proj" in n or "teacher" in n]
+
+
+def test_encoder_learning_rate_and_config_guards():
+    from warp_seg.train import TrainConfig, param_groups
+
+    cfg = TrainConfig(name="x", encoder="resnet18d", heights=[640], lr_backbone=3e-4)
+    net = ConvSegNet(warp_hw=(64, 128), frame_hw=FRAME, encoder="resnet18d", dec_ch=32)
+    lr = {n: g["lr"] for g in param_groups(net, cfg) for n in g["names"]}
+    assert set(lr) == {n for n, _ in net.named_parameters()}
+    assert all(v == (3e-4 if n.startswith("encoder.") else 1e-3) for n, v in lr.items())
+    for bad in ({"heights": [400]}, {"mode": "W2"}, {"lam_feat": 1.0}):
+        with pytest.raises(ValueError):
+            TrainConfig(**{"name": "x", "encoder": "resnet18d", "heights": [640], **bad})
+
+
 def test_conv_parts_stay_out_of_the_envelope():
     assert len(el.conv_parts()) == 2 * 2 * len(ENCODERS) and not set(el.conv_parts()) & set(el.all_parts())

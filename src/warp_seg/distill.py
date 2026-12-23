@@ -23,7 +23,7 @@ import torch
 import torch.nn.functional as F
 
 __all__ = ["TOPK", "STRIDE", "FORMAT", "encode_topk", "dense_probs", "warp_teacher", "kd_loss", "load_manifest",
-           "distill_gate"]
+           "distill_gate", "FeatureDistiller"]
 
 NUM_CLASSES = 19
 TOPK = 4
@@ -60,6 +60,56 @@ def warp_teacher(idx: torch.Tensor, logp: torch.Tensor, theta: torch.Tensor) -> 
     q = F.grid_sample(p, grid, mode="bilinear", padding_mode="zeros", align_corners=False)
     mass = q.sum(1, keepdim=True)
     return q / mass.clamp(min=_EPS), mass[:, 0] > 1 - 1e-3
+
+
+class FeatureDistiller(torch.nn.Module):
+    """Pull a convolutional student's 1/16 and 1/32 features towards a frozen DINOv3's patch features.
+
+    The teacher sees the student's own input image (same crop, flip, jitter and warp), resized to at most
+    ``max_height``. Each student map goes through a 1x1 projection, used in training only; the loss is
+    ``1 - cosine similarity``, mean over positions and over the two maps. The padding of zoomed-out samples
+    is not masked: both networks see the same grey there."""
+
+    def __init__(self, channels: Tuple[int, int], teacher: str = "vit_base_patch16_dinov3", max_height: int = 512,
+                 pretrained: bool = True, checkpoint_path: str = "", **teacher_kw: Any):
+        super().__init__()
+        import timm
+
+        net = timm.create_model(teacher, pretrained=pretrained and not checkpoint_path, num_classes=0,
+                                dynamic_img_size=True, checkpoint_path=checkpoint_path or "", **teacher_kw)
+        self._teacher = [net.eval().requires_grad_(False)]  # in a list: neither trained, saved nor set to train()
+        self.max_height, self.patch = int(max_height), 16
+        self.proj = torch.nn.ModuleList(torch.nn.Conv2d(c, net.embed_dim, 1) for c in channels)
+        self.register_buffer("mean", torch.tensor((0.485, 0.456, 0.406)).view(1, 3, 1, 1), persistent=False)
+        self.register_buffer("std", torch.tensor((0.229, 0.224, 0.225)).view(1, 3, 1, 1), persistent=False)
+
+    def _apply(self, fn, *a, **k):
+        self._teacher[0]._apply(fn)
+        return super()._apply(fn, *a, **k)
+
+    @torch.no_grad()
+    def target(self, image: torch.Tensor) -> torch.Tensor:
+        """(B, D, h/16, w/16) teacher patch features of the student's input."""
+        h, w = image.shape[-2:]
+        s = min(1.0, self.max_height / h)
+        hw = tuple(max(1, round(v * s / self.patch)) * self.patch for v in (h, w))
+        x = (image.detach().float() - self.mean) / self.std
+        if hw != (h, w):
+            x = F.interpolate(x, size=hw, mode="bilinear", align_corners=False, antialias=True)
+        net = self._teacher[0]
+        tok = net.forward_features(x)[:, net.num_prefix_tokens:]
+        return tok.transpose(1, 2).reshape(len(x), -1, hw[0] // self.patch, hw[1] // self.patch)
+
+    def forward(self, image: torch.Tensor, *feats: torch.Tensor) -> torch.Tensor:
+        t = self.target(image).float()
+        loss = 0.0
+        for proj, f in zip(self.proj, feats, strict=True):
+            size = f.shape[-2:]
+            # downwards antialiased, so that every teacher patch counts
+            want = t if t.shape[-2:] == size else F.interpolate(t, size=size, mode="bilinear", align_corners=False,
+                                                                antialias=True)
+            loss = loss + (1 - F.cosine_similarity(proj(f).float(), want, dim=1)).mean()
+        return loss / len(self.proj)
 
 
 def kd_loss(logits: torch.Tensor, probs: torch.Tensor, inside: torch.Tensor, target: torch.Tensor,

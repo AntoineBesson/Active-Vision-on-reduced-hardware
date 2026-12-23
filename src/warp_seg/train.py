@@ -84,6 +84,12 @@ class TrainConfig:
     kd_temp: float = 2.0
     teacher: str = ""  # sha256 of the teacher weights behind the cache
     eval_height: int = 512
+    # Convolutional network (plan 2026-12-22): encoder set = ConvSegNet; its encoder trains at lr_backbone
+    encoder: str = ""
+    dec_ch: int = 128
+    # + lam_feat * (1 - cosine) between its features and a frozen DINOv3's (timm name); 0 = off
+    lam_feat: float = 0.0
+    feat_teacher: str = ""
     max_steps: Optional[int] = None  # smoke tests
     notes: Dict[str, str] = field(default_factory=dict)
 
@@ -104,9 +110,15 @@ class TrainConfig:
             raise ValueError(f"lam_kd {self.lam_kd} must be >= 0 and kd_temp {self.kd_temp} > 0")
         if (self.lam_kd > 0) != bool(self.teacher):
             raise ValueError("lam_kd > 0 and a teacher go together")
+        if (self.lam_feat > 0) != bool(self.feat_teacher) or (self.lam_feat > 0 and not self.encoder):
+            raise ValueError("lam_feat > 0, a feat_teacher and an encoder go together")
+        if self.encoder and self.mode == "W2":
+            raise ValueError("the convolutional network has modes U and W1 only")
         self.heights = [int(h) for h in self.heights]
         if any(h % 16 for h in self.heights):
             raise ValueError(f"heights {self.heights} must be multiples of 16")
+        if self.encoder and any(h % 32 for h in self.heights):
+            raise ValueError(f"heights {self.heights} must be multiples of 32 for the convolutional network")
         self.frame_hw = tuple(int(v) for v in self.frame_hw)
         self.zoom = tuple(float(v) for v in self.zoom)
 
@@ -119,9 +131,9 @@ def warp_hw(height: int, frame_hw: Tuple[int, int]) -> Tuple[int, int]:
 
 def param_groups(model: nn.Module, cfg: TrainConfig) -> List[Dict[str, Any]]:
     """AdamW groups: pretrained ViT parts at ``lr_backbone * decay**(depth - i)`` (patch embedding and
-    prefix tokens one step below block 0), everything else (stem, decoder, zero-init scale
+    prefix tokens one step below block 0) or a pretrained conv encoder at ``lr_backbone``, everything else (stem, decoder, zero-init scale
     projection, warp front end) at ``lr_head``. No weight decay on 1-D tensors and tokens."""
-    depth = model.vit.depth
+    depth = model.vit.depth if hasattr(model, "vit") else 0
     groups: Dict[Tuple[float, float], List[nn.Parameter]] = {}
     names: Dict[Tuple[float, float], List[str]] = {}
     for n, p in model.named_parameters():
@@ -136,6 +148,8 @@ def param_groups(model: nn.Module, cfg: TrainConfig) -> List[Dict[str, Any]]:
             else:  # patch_embed, cls_token, reg_token, pos/rope params
                 layer = 0
             lr = cfg.lr_backbone * cfg.layer_decay ** (depth - layer)
+        elif n.startswith("encoder."):  # ConvSegNet: pretrained, one learning rate
+            lr = cfg.lr_backbone
         elif n.startswith("front."):  # W2 saliency net (guardrail 4: 0.1x LR)
             lr = cfg.lr_head * cfg.front_lr_mult
         else:
@@ -258,9 +272,12 @@ def _current_config(old: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def run_training(cfg: TrainConfig, model: nn.Module, train_set, dev_set, out_dir: Path, device: str,
-                 workers: int = 8, log: Callable[[str], None] = print) -> Dict[str, Any]:
+                 workers: int = 8, log: Callable[[str], None] = print,
+                 feat: Optional[nn.Module] = None) -> Dict[str, Any]:
     """Train ``model`` on ``train_set``; writes ``run.json``, ``log.jsonl``, ``ckpt_last.pt`` (each
-    epoch), ``dev_monitor.jsonl`` (every ``eval_every`` epochs) and ``weights.pt`` at the end."""
+    epoch), ``dev_monitor.jsonl`` (every ``eval_every`` epochs) and ``weights.pt`` at the end.
+    ``feat``: the ``FeatureDistiller`` of ``lam_feat`` runs; its projections train and resume with the
+    model but are not part of ``weights.pt``."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     run_json = out_dir / "run.json"
@@ -284,11 +301,18 @@ def run_training(cfg: TrainConfig, model: nn.Module, train_set, dev_set, out_dir
 
     if cfg.lam_kd > 0 and getattr(train_set, "teacher_dir", None) is None:
         raise SystemExit("lam_kd > 0 needs a train set with a teacher cache")
+    if (cfg.lam_feat > 0) != (feat is not None):
+        raise SystemExit("lam_feat > 0 and a FeatureDistiller go together")
     torch.manual_seed(cfg.seed)
     np.random.seed(cfg.seed)
     model = model.to(device)
     model.set_warp_hw(warp_hw(cfg.heights[0], cfg.frame_hw))
     groups = param_groups(model, cfg)
+    if feat is not None:
+        feat = feat.to(device)
+        model.keep_features = True
+        groups.append({"params": list(feat.proj.parameters()), "lr": cfg.lr_head, "base_lr": cfg.lr_head,
+                       "weight_decay": cfg.weight_decay, "names": ["feat.proj"]})
     opt = torch.optim.AdamW([{k: v for k, v in g.items() if k != "names"} for g in groups], betas=(0.9, 0.999))
     use_bf16 = cfg.bf16 and str(device).startswith("cuda")
     per_epoch = len(train_set) // cfg.batch
@@ -302,6 +326,8 @@ def run_training(cfg: TrainConfig, model: nn.Module, train_set, dev_set, out_dir
         state = torch.load(ckpt, map_location=device, weights_only=False)
         model.load_state_dict(state["model"])
         opt.load_state_dict(state["opt"])
+        if feat is not None:
+            feat.load_state_dict(state["feat"])
         start_epoch = int(state["epoch"])
         log(f"[train_warp_seg] {cfg.name}: resuming after epoch {start_epoch}")
     step = start_epoch * per_epoch
@@ -338,6 +364,7 @@ def run_training(cfg: TrainConfig, model: nn.Module, train_set, dev_set, out_dir
                     model.front.alpha.fill_(alpha)
                 with torch.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
                     logits, wout = frame_logits(model, x)
+                    ft = feat(*model.kept) if feat is not None else None
                 if cfg.loss == "ohem":
                     seg = ohem_ce(logits.float(), y, cfg.ohem_thresh, cfg.ohem_min_kept)
                 else:
@@ -350,6 +377,8 @@ def run_training(cfg: TrainConfig, model: nn.Module, train_set, dev_set, out_dir
                     probs, inside = warp_teacher(*(t.to(device, non_blocking=True) for t in teach), theta)
                     kd = kd_loss(logits, probs, inside, y, cfg.kd_temp, IGNORE)
                     loss = loss + cfg.lam_kd * kd
+                if ft is not None:
+                    loss = loss + cfg.lam_feat * ft
                 loss.backward()
                 gn = torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.grad_clip)
                 opt.step()
@@ -365,6 +394,8 @@ def run_training(cfg: TrainConfig, model: nn.Module, train_set, dev_set, out_dir
                            "elapsed_s": round(time.time() - t_start, 1)}
                     if cfg.lam_kd > 0:
                         rec["kd_loss"] = float(kd.detach())
+                    if ft is not None:
+                        rec["feat_loss"] = float(ft.detach())
                     if wout.dens is not None:
                         dy, dx = (d.detach().float() for d in wout.dens)
                         rec.update({"alpha": float(model.front.alpha), "reg_smooth": float(r_sm.detach()),
@@ -387,7 +418,7 @@ def run_training(cfg: TrainConfig, model: nn.Module, train_set, dev_set, out_dir
             stop = cfg.max_steps is not None and step >= cfg.max_steps
             if epoch_finished:
                 _save_atomic({"model": model.state_dict(), "opt": opt.state_dict(), "epoch": epoch + 1,
-                              "step": step}, ckpt)
+                              "step": step, **({"feat": feat.state_dict()} if feat is not None else {})}, ckpt)
             if cfg.eval_every and epoch_finished and ((epoch + 1) % cfg.eval_every == 0) and not stop:
                 mon = evaluate(model, dev_set, [cfg.eval_height], device, cfg.frame_hw, cfg.bf16,
                                workers=min(workers, 4), log=log)

@@ -35,7 +35,13 @@ def _ints(s: str):
     return [int(v) for v in s.split(",") if v.strip()]
 
 
-def _model(cfg: TrainConfig, checkpoint: str = None, pretrained: bool = None) -> WarpDINOv3SegNet:
+def _model(cfg: TrainConfig, checkpoint: str = None, pretrained: bool = None):
+    if cfg.encoder:
+        from warp_seg.convseg import ConvSegNet
+
+        return ConvSegNet(mode=cfg.mode, warp_hw=warp_hw(cfg.heights[0], cfg.frame_hw), frame_hw=cfg.frame_hw,
+                          encoder=cfg.encoder, dec_ch=cfg.dec_ch,
+                          pretrained=cfg.pretrained if pretrained is None else pretrained)
     if getattr(cfg, "stem_scale", 1.0) != 1.0:
         from warp_seg.variants import HiResStemNet
 
@@ -64,6 +70,8 @@ def cmd_train(a) -> None:
     split = load_split(a.split) if a.split else load_split()
     cfg = TrainConfig(name=a.name, mode=a.mode, head=a.head, depth=a.depth, heights=_ints(a.heights),
                       stem_scale=a.stem_scale, eval_height=monitor_height(_ints(a.heights)),
+                      encoder=a.encoder, dec_ch=a.dec_ch, lam_feat=a.lam_feat if a.feat_teacher else 0.0,
+                      feat_teacher=a.feat_teacher,
                       epochs=a.epochs, batch=a.batch, lr_backbone=a.lr_backbone, lr_head=a.lr_head,
                       layer_decay=a.layer_decay, weight_decay=a.weight_decay, warmup_epochs=a.warmup_epochs,
                       seed=a.seed, pretrained=not a.no_pretrained, eval_every=a.eval_every,
@@ -73,6 +81,8 @@ def cmd_train(a) -> None:
                       lam_kd=a.lam_kd if a.teacher_cache else 0.0, kd_temp=a.kd_temp,
                       teacher=load_manifest(a.teacher_cache)["weights_sha256"] if a.teacher_cache else "",
                       notes={"variant": a.variant} if a.variant else {})
+    if cfg.encoder and (cfg.stem_scale != 1.0 or a.dinov3_weights):
+        raise SystemExit("--encoder: no --stem-scale and no --dinov3-weights")
     cache = Path(a.cache_dir) if a.cache_dir else None
     train_set = CityscapesFine(a.cityscapes, split["train"], cache_dir=cache, teacher_dir=a.teacher_cache)
     dev_set = CityscapesFine(a.cityscapes, split["dev"], cache_dir=cache)
@@ -80,7 +90,13 @@ def cmd_train(a) -> None:
           f"{len(dev_set)} dev frames ({', '.join(split['dev'])})", flush=True)
     model = _model(cfg, a.dinov3_weights)
     print(json.dumps(model.describe()), flush=True)
-    res = run_training(cfg, model, train_set, dev_set, Path(a.run_dir), _device(), workers=a.workers)
+    feat = None
+    if cfg.lam_feat > 0:
+        from warp_seg.distill import FeatureDistiller
+
+        feat = FeatureDistiller(tuple(model.encoder.feature_info.channels()[1:]), cfg.feat_teacher,
+                                pretrained=cfg.pretrained)
+    res = run_training(cfg, model, train_set, dev_set, Path(a.run_dir), _device(), workers=a.workers, feat=feat)
     if a.eval_heights and res.get("done"):
         cmd_eval(argparse.Namespace(run_dir=a.run_dir, cityscapes=a.cityscapes, split=a.split, cache_dir=a.cache_dir,
                                     heights=a.eval_heights, workers=a.workers, limit=None, out=None))
@@ -146,6 +162,11 @@ def main(argv=None) -> None:
     t.add_argument("--depth", type=int, default=12)
     t.add_argument("--stem-scale", type=float, default=1.0,
                    help="Gate 0b HiResStemNet: detail stem + decoder at this multiple of the ViT height (e.g. 2)")
+    t.add_argument("--encoder", default="", help="train ConvSegNet with this encoder (warp_seg.convseg.ENCODERS)")
+    t.add_argument("--dec-ch", type=int, default=128, help="ConvSegNet decoder width (128 or 96)")
+    t.add_argument("--feat-teacher", default="", help="ConvSegNet: also copy this DINOv3's features, "
+                                                      "e.g. vit_base_patch16_dinov3.lvd1689m")
+    t.add_argument("--lam-feat", type=float, default=0.5, help="used only with --feat-teacher")
     t.add_argument("--heights", default=",".join(map(str, HEIGHTS)), help="one value = single-height run")
     t.add_argument("--epochs", type=int, default=160)
     t.add_argument("--batch", type=int, default=8)

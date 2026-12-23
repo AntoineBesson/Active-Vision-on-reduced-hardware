@@ -10,7 +10,7 @@ Same frame-in / labels-out contract as ``WarpDINOv3SegNet``, so both are timed b
 
 from __future__ import annotations
 
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import torch
 import torch.nn as nn
@@ -63,14 +63,14 @@ class ConvSegNet(nn.Module):
         self.mode, self.encoder_name, self.dec_ch = mode, encoder, int(dec_ch)
         self.frame_hw = tuple(int(v) for v in frame_hw)
         self.warp_hw = tuple(int(v) for v in warp_hw)
-        if any(v % 32 for v in self.warp_hw):
-            raise ValueError(f"warp_hw {self.warp_hw} must be multiples of 32")
-        if mode == "U":
-            self.front: nn.Module = UniformView(self.frame_hw, self.warp_hw)
-        else:
+        if mode == "W1":  # saved with the weights: evaluation must use the training prior
             dy, dx = prior if prior is not None else horizon_prior()
-            self.front = StaticWarp(self.frame_hw, self.warp_hw, torch.as_tensor(dy).float(),
-                                    torch.as_tensor(dx).float())
+            self.register_buffer("w1_prior_dy", torch.as_tensor(dy, dtype=torch.float32).clone())
+            self.register_buffer("w1_prior_dx", torch.as_tensor(dx, dtype=torch.float32).clone())
+            self.register_load_state_dict_post_hook(lambda module, keys: module._reset_fronts())
+        self.front = self._make_front(self.warp_hw)
+        self._fronts: Dict[Tuple[int, int], nn.Module] = {self.warp_hw: self.front}  # per height, not registered
+        self.keep_features, self.kept = False, None  # training: the features a teacher is compared with
         self.register_buffer("mean", torch.tensor(IMAGENET_MEAN).view(1, 3, 1, 1), persistent=False)
         self.register_buffer("std", torch.tensor(IMAGENET_STD).view(1, 3, 1, 1), persistent=False)
         self.encoder = timm.create_model(ENCODERS[encoder], pretrained=pretrained, features_only=True,
@@ -83,6 +83,28 @@ class ConvSegNet(nn.Module):
         self.fuse16, self.fuse8 = conv_bn_act(self.dec_ch, self.dec_ch, 3), conv_bn_act(self.dec_ch, self.dec_ch, 3)
         self.cls = nn.Conv2d(self.dec_ch, num_classes, 1)
 
+    def _make_front(self, warp_hw: Tuple[int, int]) -> nn.Module:
+        if any(v % 32 for v in warp_hw):
+            raise ValueError(f"warp_hw {warp_hw} must be multiples of 32")
+        if self.mode == "U":
+            return UniformView(self.frame_hw, warp_hw)
+        return StaticWarp(self.frame_hw, warp_hw, self.w1_prior_dy.detach().float().cpu(),
+                          self.w1_prior_dx.detach().float().cpu()).to(self.w1_prior_dy.device)
+
+    def _reset_fronts(self) -> None:
+        self.front = self._make_front(self.warp_hw)
+        self._fronts = {self.warp_hw: self.front}
+
+    def set_warp_hw(self, warp_hw: Tuple[int, int]) -> "ConvSegNet":
+        """Switch the network input size (multi-height training); every weight is shared."""
+        hw = tuple(int(v) for v in warp_hw)
+        if hw != self.warp_hw:
+            if hw not in self._fronts:
+                self._fronts[hw] = self._make_front(hw)
+            self.front = self._fronts[hw].to(self.mean.device)
+            self.warp_hw = hw
+        return self
+
     def features(self, image: torch.Tensor) -> List[torch.Tensor]:
         """Encoder features at 1/8, 1/16, 1/32 (what a teacher's features would be compared with)."""
         return self.encoder((image - self.mean.to(image.dtype)) / self.std.to(image.dtype))
@@ -90,6 +112,8 @@ class ConvSegNet(nn.Module):
     def logits(self, frame: torch.Tensor) -> Tuple[torch.Tensor, WarpOut]:
         w = self.front(frame)
         f8, f16, f32 = self.features(w.image)
+        if self.keep_features:
+            self.kept = (w.image, f16, f32)
         x = self.context(f32)
         x = self.fuse16(self.lat16(f16) + F.interpolate(x, size=f16.shape[-2:], mode="bilinear", align_corners=False))
         x = self.fuse8(self.lat8(f8) + F.interpolate(x, size=f8.shape[-2:], mode="bilinear", align_corners=False))

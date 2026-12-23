@@ -415,3 +415,9 @@ where 128 does not pass; U and W1; heights 640 / 768 / 896. Notebook `convnet_ga
 - Point A: height >= 640, PyTorch <= 11.3 ms and TensorRT <= 7.75 ms. Point B: height >= 768, <= 18.1 ms and <= 11.4 ms.
 - Times are scaled to env-s1 heat by the PIDNet-S full-size anchor (19.28 / 9.83 ms). Both engines must pass.
 - Nothing passes: stop. Gate 2 (at most two training runs): A win 79.4, stop < 78.1; B win 80.8, stop < 79.7 (dev mIoU).
+
+### Gate 2 recipe, written 2026-12-23 before any speed result or training
+For the network Gate 1 picks: same data, 160 epochs, batch 8, seed 0, CE + Mask2Former predictions (Task 6 cache, T = 2, weight 1),
+encoder lr 3e-4, decoder lr 1e-3. Run 1 stops there; run 2 adds `lam_feat` = 0.5 x (1 - cosine) between the encoder's 1/16 and 1/32
+features and a frozen DINOv3 ViT-B/16 that sees the same input at no more than 512 high. Features stay only if they add >= 0.5 dev mIoU
+at the gate's height. Training heights: the gate's height, 128 below and 128 above (memory test first). Weights 0.5 and 3e-4 are choices, not tuned.

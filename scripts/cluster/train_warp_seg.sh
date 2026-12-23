@@ -13,6 +13,8 @@
 #       --export=ALL,NAME=U-512,MODE=U,HEIGHTS=512 scripts/cluster/train_warp_seg.sh
 #
 # HEIGHTS and EVAL_HEIGHTS use ':' (sbatch --export splits on commas; set EVAL_HEIGHTS="" to skip post-train eval).
+# Convolutional network (plan 2026-12-22): EXTRA="--encoder resnet18d --dec-ch 128 --lr-backbone 3e-4", and
+# "--feat-teacher vit_base_patch16_dinov3.lvd1689m" for the DINOv3 feature loss; HEIGHTS multiples of 32.
 # EXTRA: more `train` arguments (smoke test: EXTRA="--epochs 1 --max-steps 60 --eval-every 0").
 # Data: ~/avrh_data/cityscapes_train.zip (leftImg8bit/train + gtFine/train, staged for Method 11),
 # unzipped to node-local /tmp, decoded arrays cached there on the first epoch.
@@ -44,6 +46,7 @@ cd "${REPO:-$HOME/avrh-ws}"
 git log --oneline -1
 nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader
 TESTS=(tests/test_warp_seg.py tests/test_warp_seg_train.py)
+[[ "${EXTRA:-}" == *--encoder* ]] && TESTS+=(tests/test_convseg.py)
 KD_ARGS=()
 if [[ -n "${TEACHER:-}" ]]; then  # Task 6: TEACHER=<cache folder of scripts.cache_teacher>, read from local /tmp
     cp -r "$TEACHER" "$CS/teacher"
