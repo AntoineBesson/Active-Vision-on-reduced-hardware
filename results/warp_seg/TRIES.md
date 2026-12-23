@@ -377,3 +377,22 @@ Cases that pass both engines (PyTorch / TensorRT ms):
   @896 (17.99 / 10.68); U resnet18d 128 @768 (15.81 / 8.15); W1 repvgg_a0 128 @768 (11.23 / 8.05), @896 (14.14 / 9.82);
   W1 repvgg_a0 96 @768 (10.81 / 8.04); W1 repvgg_a1 128 @768 (15.72 / 9.41); W1 resnet18d 128 @768 (16.14 / 9.59).
 - No HGNetV2 encoder passes: B2 is 13.2-13.4 ms PyTorch at 640, B4 17.8-18.1 ms.
+
+## W1-Distill (static horizon warp + teacher KD), 2026-12-23
+Job 1177537, 3090 (node40), 3.55 h, 160 epochs, finished normally. Code e12h1n 77b8eb9 (~/avrh-ws17), teacher cache
+as U-Distill, heights 384-576. Dev mIoU (408 frames):
+
+| height | 384 | 416 | 448 | 512 | 576 | 768 | 1024 |
+|---|---|---|---|---|---|---|---|
+| U-Distill | 77.38 | 77.48 | 78.64 | 79.53 | 80.24 | 80.82 | 80.52 |
+| W1-Distill | 78.20 | 78.39 | 79.21 | 80.05 | 80.17 | 80.94 | 80.53 |
+| W1-Distill - U-Distill | +0.82 | +0.91 | +0.57 | +0.52 | -0.07 | +0.12 | +0.01 |
+
+At equal T4 time (env-s1, W1 costs +0.5 ms PyTorch / +1.3 ms TensorRT at 384; U-Distill interpolated on U's
+times): W1-Distill@384 is +0.8 over U-Distill in PyTorch (14.02 ms) and +0.7 in TensorRT (10.65 ms). One seed.
+
+## Gate 2 queued, 2026-12-23
+Clone ~/avrh-ws18 at e12h1n 498670d (sent by bundle: GitHub fetch failed on the gateway). Weights fetched on the
+gateway: timm/repvgg_a1.rvgg_in1k, timm/vit_base_patch16_dinov3.lvd1689m. C-smoke 1179638 (U, repvgg_a1, 896,
+feature teacher, 60 steps): passed, 89 tests, peak 11.37 GiB allocated / 12.92 reserved, 0.42 s per step at 896.
+C1 1179639 (repvgg_a1, 512-896) and C2 1179640 (C1 + ViT-B/16 feature teacher), teacher cache as U-Distill, after the smoke.
