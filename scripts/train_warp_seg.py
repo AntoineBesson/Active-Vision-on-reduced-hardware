@@ -68,6 +68,8 @@ def _device() -> str:
 
 def cmd_train(a) -> None:
     split = load_split(a.split) if a.split else load_split()
+    if a.lr_backbone is None:
+        a.lr_backbone = 3e-4 if a.encoder else 1e-4
     cfg = TrainConfig(name=a.name, mode=a.mode, head=a.head, depth=a.depth, heights=_ints(a.heights),
                       stem_scale=a.stem_scale, eval_height=monitor_height(_ints(a.heights)),
                       encoder=a.encoder, dec_ch=a.dec_ch, lam_feat=a.lam_feat if a.feat_teacher else 0.0,
@@ -170,7 +172,8 @@ def main(argv=None) -> None:
     t.add_argument("--heights", default=",".join(map(str, HEIGHTS)), help="one value = single-height run")
     t.add_argument("--epochs", type=int, default=160)
     t.add_argument("--batch", type=int, default=8)
-    t.add_argument("--lr-backbone", type=float, default=1e-4)
+    t.add_argument("--lr-backbone", type=float, default=None,
+                   help="default 1e-4 (ViT) / 3e-4 (--encoder, Gate 2 recipe)")
     t.add_argument("--lr-head", type=float, default=1e-3)
     t.add_argument("--layer-decay", type=float, default=0.85)
     t.add_argument("--weight-decay", type=float, default=0.01)

@@ -13,8 +13,10 @@
 #       --export=ALL,NAME=U-512,MODE=U,HEIGHTS=512 scripts/cluster/train_warp_seg.sh
 #
 # HEIGHTS and EVAL_HEIGHTS use ':' (sbatch --export splits on commas; set EVAL_HEIGHTS="" to skip post-train eval).
-# Convolutional network (plan 2026-12-22): EXTRA="--encoder resnet18d --dec-ch 128 --lr-backbone 3e-4", and
+# Convolutional network (plan 2026-12-22): EXTRA="--encoder resnet18d --dec-ch 128", and
 # "--feat-teacher vit_base_patch16_dinov3.lvd1689m" for the DINOv3 feature loss; HEIGHTS multiples of 32.
+# Jobs are offline: first fetch both weight files once on the gateway (ViT-B/16 is not the cached ViT-S/16):
+#   python -c "import timm; [timm.create_model(m, pretrained=True) for m in ('resnet18d.ra2_in1k', 'vit_base_patch16_dinov3.lvd1689m')]"
 # EXTRA: more `train` arguments (smoke test: EXTRA="--epochs 1 --max-steps 60 --eval-every 0").
 # Data: ~/avrh_data/cityscapes_train.zip (leftImg8bit/train + gtFine/train, staged for Method 11),
 # unzipped to node-local /tmp, decoded arrays cached there on the first epoch.
@@ -23,7 +25,8 @@
 # Resumable per epoch: if the job hits the time limit, submit it again with the same variables.
 set -euo pipefail
 : "${NAME:?}" "${MODE:=U}" "${HEIGHTS:=384:416:448:512:576}"
-EVAL_HEIGHTS="${EVAL_HEIGHTS-384:416:448:512:576:768:1024}"
+if [[ "${EXTRA:-}" == *--encoder* ]]; then DEFAULT_EVAL=512:640:768:896:1024; else DEFAULT_EVAL=384:416:448:512:576:768:1024; fi
+EVAL_HEIGHTS="${EVAL_HEIGHTS-$DEFAULT_EVAL}"
 RUN=$HOME/avrh_results/warp_seg/runs/$NAME
 
 module purge

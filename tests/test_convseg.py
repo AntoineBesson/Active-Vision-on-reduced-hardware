@@ -163,9 +163,44 @@ def test_train_resume_eval(tmp_path, extra, monkeypatch):
     assert log["step"] == 2 * steps
     assert log["loss"] == pytest.approx(log["seg_loss"] + 0.5 * log.get("feat_loss", 0.0), rel=1e-4)
     assert ("feat_loss" in log) == ("--feat-teacher" in extra)
+    assert json.loads((run / "run.json").read_text())["config"]["lr_backbone"] == 3e-4  # Gate 2 recipe by default
     assert set(json.loads((run / "dev_eval.json").read_text())["heights"]) == {"32", "64"}
     names = set(torch.load(run / "weights.pt", weights_only=False)["state_dict"])
     assert not [n for n in names if "proj" in n or "teacher" in n]
+
+
+def test_step_leaves_nothing_behind_and_clips_the_projections(tmp_path, monkeypatch):
+    from warp_seg import train as tr
+
+    class Frames(torch.utils.data.Dataset):
+        def __len__(self):
+            return 4
+
+        def __getitem__(self, i):
+            return (torch.randint(0, 256, (3, 64, 128), dtype=torch.uint8),
+                    torch.randint(0, 19, (64, 128), dtype=torch.uint8))
+
+    net = ConvSegNet(warp_hw=(64, 128), frame_hw=(64, 128), dec_ch=32)
+    from warp_seg.distill import FeatureDistiller
+
+    feat = FeatureDistiller(tuple(net.encoder.feature_info.channels()[1:]), "vit_small_patch16_dinov3",
+                            pretrained=False, depth=1)
+    clipped, groups = [], []
+    clip, adamw = torch.nn.utils.clip_grad_norm_, torch.optim.AdamW
+
+    def spy_clip(ps, m):
+        assert net.kept is None and not net.keep_features  # already released when the step ends
+        clipped.append({id(p) for p in ps})
+        return clip(ps, m)
+
+    monkeypatch.setattr(torch.nn.utils, "clip_grad_norm_", spy_clip)
+    monkeypatch.setattr(torch.optim, "AdamW", lambda g, **k: (groups.extend(g), adamw(g, **k))[1])
+    cfg = tr.TrainConfig(name="x", encoder="hgnetv2_b2", heights=[64], frame_hw=(64, 128), epochs=1, batch=2,
+                         eval_every=0, warmup_epochs=0, lam_feat=0.5, feat_teacher="t")
+    tr.run_training(cfg, net, Frames(), Frames(), tmp_path, "cpu", workers=0, feat=feat)
+    assert len(clipped) == 2 and clipped[0] == {id(p) for p in [*net.parameters(), *feat.parameters()]}
+    wd = {id(p): g["weight_decay"] for g in groups for p in g["params"]}
+    assert all(wd[id(p)] == (0.0 if p.ndim <= 1 else cfg.weight_decay) for p in feat.parameters())
 
 
 def test_encoder_learning_rate_and_config_guards():

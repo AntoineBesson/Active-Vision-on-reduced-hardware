@@ -421,3 +421,7 @@ For the network Gate 1 picks: same data, 160 epochs, batch 8, seed 0, CE + Mask2
 encoder lr 3e-4, decoder lr 1e-3. Run 1 stops there; run 2 adds `lam_feat` = 0.5 x (1 - cosine) between the encoder's 1/16 and 1/32
 features and a frozen DINOv3 ViT-B/16 that sees the same input at no more than 512 high. Features stay only if they add >= 0.5 dev mIoU
 at the gate's height. Training heights: the gate's height, 128 below and 128 above (memory test first). Weights 0.5 and 3e-4 are choices, not tuned.
+Before any Gate 2 run, after Antoine's review of fa083c2 (2026-12-23): the DINOv3 projections are now clipped together with the network and
+their biases have no weight decay; features are released within the step (they held about 0.2 GB, not the encoder's activations, which
+backward already frees); one FP32 copy of the logits serves both losses. With W1, DINOv3 sees the stretched image with its plain position
+encoding: keep in mind if W1 + features trails U + features.

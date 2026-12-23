@@ -310,9 +310,11 @@ def run_training(cfg: TrainConfig, model: nn.Module, train_set, dev_set, out_dir
     groups = param_groups(model, cfg)
     if feat is not None:
         feat = feat.to(device)
-        model.keep_features = True
-        groups.append({"params": list(feat.proj.parameters()), "lr": cfg.lr_head, "base_lr": cfg.lr_head,
-                       "weight_decay": cfg.weight_decay, "names": ["feat.proj"]})
+        for wd, bias in ((0.0, True), (cfg.weight_decay, False)):  # no decay on biases, as in param_groups
+            named = [(n, p) for n, p in feat.named_parameters() if (p.ndim <= 1) == bias]
+            groups.append({"params": [p for _, p in named], "lr": cfg.lr_head, "base_lr": cfg.lr_head,
+                           "weight_decay": wd, "names": [f"feat.{n}" for n, _ in named]})
+    trained = [p for g in groups for p in g["params"]]
     opt = torch.optim.AdamW([{k: v for k, v in g.items() if k != "names"} for g in groups], betas=(0.9, 0.999))
     use_bf16 = cfg.bf16 and str(device).startswith("cuda")
     per_epoch = len(train_set) // cfg.batch
@@ -363,12 +365,19 @@ def run_training(cfg: TrainConfig, model: nn.Module, train_set, dev_set, out_dir
                     alpha = alpha_at(step / per_epoch, cfg)
                     model.front.alpha.fill_(alpha)
                 with torch.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
+                    if feat is not None:
+                        model.keep_features = True
                     logits, wout = frame_logits(model, x)
-                    ft = feat(*model.kept) if feat is not None else None
+                    ft = None
+                    if feat is not None:  # taken off the model at once: nothing of this step outlives it
+                        kept, model.kept, model.keep_features = model.kept, None, False
+                        ft = feat(*kept)
+                        del kept
+                logits = logits.float()  # one FP32 copy for both losses
                 if cfg.loss == "ohem":
-                    seg = ohem_ce(logits.float(), y, cfg.ohem_thresh, cfg.ohem_min_kept)
+                    seg = ohem_ce(logits, y, cfg.ohem_thresh, cfg.ohem_min_kept)
                 else:
-                    seg = F.cross_entropy(logits.float(), y, ignore_index=IGNORE)
+                    seg = F.cross_entropy(logits, y, ignore_index=IGNORE)
                 loss = seg
                 if wout.dens is not None:
                     r_sm, r_en = density_reg(wout.dens)
@@ -380,7 +389,7 @@ def run_training(cfg: TrainConfig, model: nn.Module, train_set, dev_set, out_dir
                 if ft is not None:
                     loss = loss + cfg.lam_feat * ft
                 loss.backward()
-                gn = torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.grad_clip)
+                gn = torch.nn.utils.clip_grad_norm_(trained, cfg.grad_clip)
                 opt.step()
                 loss_sum = loss_sum + loss.detach()  # stays on the GPU: no sync per step
                 n += 1
