@@ -425,3 +425,29 @@ Before any Gate 2 run, after Antoine's review of fa083c2 (2026-12-23): the DINOv
 their biases have no weight decay; features are released within the step (they held about 0.2 GB, not the encoder's activations, which
 backward already frees); one FP32 copy of the logits serves both losses. With W1, DINOv3 sees the stretched image with its plain position
 encoding: keep in mind if W1 + features trails U + features.
+## ConvSegNet Gate 1 on the T4 (Colab), 2026-12-23, session conv-s1
+Notebook `convnet_gate1_colab.ipynb` from `claude/project-thread-e12h1n` (c24e6ec), Run all. The Drive mount failed
+(no click within 10 minutes), so it ran with SAVE_TO_DRIVE = False; SESSION COMPLETE printed, no failed part.
+PyTorch 11 min, TensorRT about 60 min. Random weights, batch 1, FP16, times corrected for heat through the
+PIDNet-S anchor (rule in `scripts/convnet_gate1.py`). JSON files in `results/warp_seg/convnet_gate1/conv-s1/`.
+Check: YOLO26s here 11.45 / 7.93 ms (0.75) and 18.13 / 11.79 ms (1.0) against the bars 11.3 / 7.75 and 18.1 / 11.4
+from env-s1 (+1 to +3%). TensorRT label agreement >= 0.99 everywhere except conv_U_resnet18d_96@640 (0.987, left out).
+
+Cases that pass both engines (PyTorch / TensorRT ms):
+- Point A (>= 640 high, <= 11.3 / 7.75): U repvgg_a0 128 @640 (7.55 / 5.34) and @768 (10.56 / 6.78); U repvgg_a1 128
+  @640 (10.55 / 6.54); W1 repvgg_a0 128 @640 (8.16 / 6.43); W1 repvgg_a1 96 @640 (10.80 / 7.65).
+- Point B (>= 768 high, <= 18.1 / 11.4): U repvgg_a0 128 @768, @896 (13.41 / 8.33); U repvgg_a1 128 @768 (15.08 / 7.95),
+  @896 (17.99 / 10.68); U resnet18d 128 @768 (15.81 / 8.15); W1 repvgg_a0 128 @768 (11.23 / 8.05), @896 (14.14 / 9.82);
+  W1 repvgg_a0 96 @768 (10.81 / 8.04); W1 repvgg_a1 128 @768 (15.72 / 9.41); W1 resnet18d 128 @768 (16.14 / 9.59).
+- No HGNetV2 encoder passes: B2 is 13.2-13.4 ms PyTorch at 640, B4 17.8-18.1 ms.
+
+### Gate 1 verdict and Gate 2 settings, 2026-12-23, before any training of this network
+**PASS, both points** (verdict re-run from the JSON files). By the plan's rule (best ImageNet accuracy among those that pass) the network is
+**U, RepVGG-A1, width 128**: top-1 74.5 against 72.4 (RepVGG-A0) and 72.3 (ResNet-18d).
+- Point A is read at 640 (10.55 / 6.54 ms), point B at 896 (17.99 / 10.68 ms). 768 is information only.
+- One network serves both points, so it trains at 512 / 640 / 768 / 896 (the recipe's "128 below and above", joined for the two heights and
+  capped at 896 to save memory). Rest of the recipe unchanged. Runs: C1 (Mask2Former predictions), C2 (C1 + DINOv3 features).
+- C2's features stay only if they add >= 0.5 at 640 and at 896. A: win 79.4, stop < 78.1. B: win 80.8, stop < 79.7. The B stop value was
+  set as SCTNet-B's score at 768; its own score at 896 is about 79.8, so the value stands.
+- The warp (W1) on RepVGG-A1 costs 0.4-0.6 ms (PyTorch) and 1.3-1.5 ms (TensorRT). It misses point A by 0.11 ms in TensorRT (7.86 against
+  7.75) and point B at 896, and passes B at 768.
