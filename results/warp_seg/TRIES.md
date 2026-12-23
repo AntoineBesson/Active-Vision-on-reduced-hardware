@@ -361,3 +361,19 @@ Notebook `gate0b_variants_colab.ipynb` from `claude/project-thread-e12h1n` (4d36
 Same T4 type as env-s1 (driver 580.82.07, torch 2.14.1+cu130), random weights, PyTorch FP16 only (no TensorRT in this script).
 Result: `results/warp_seg/gate0b/gate0_g0b-s1.json`. PIDNet-S full-size anchor 16.9 ms (ref part, GPU still cool) to 19.3 ms (depth part, hot): compare across parts only through the anchor.
 Note: ConvNeXt-T W1 at 384 (11.7 ms raw) is faster than ConvNeXt-T U at 384 (14.4 ms raw); not explained yet, to be checked in the script.
+
+## ConvSegNet Gate 1 on the T4 (Colab), 2026-12-23, session conv-s1
+Notebook `convnet_gate1_colab.ipynb` from `claude/project-thread-e12h1n` (c24e6ec), Run all. The Drive mount failed
+(no click within 10 minutes), so it ran with SAVE_TO_DRIVE = False; SESSION COMPLETE printed, no failed part.
+PyTorch 11 min, TensorRT about 60 min. Random weights, batch 1, FP16, times corrected for heat through the
+PIDNet-S anchor (rule in `scripts/convnet_gate1.py`). JSON files in `results/warp_seg/convnet_gate1/conv-s1/`.
+Check: YOLO26s here 11.45 / 7.93 ms (0.75) and 18.13 / 11.79 ms (1.0) against the bars 11.3 / 7.75 and 18.1 / 11.4
+from env-s1 (+1 to +3%). TensorRT label agreement >= 0.99 everywhere except conv_U_resnet18d_96@640 (0.987, left out).
+
+Cases that pass both engines (PyTorch / TensorRT ms):
+- Point A (>= 640 high, <= 11.3 / 7.75): U repvgg_a0 128 @640 (7.55 / 5.34) and @768 (10.56 / 6.78); U repvgg_a1 128
+  @640 (10.55 / 6.54); W1 repvgg_a0 128 @640 (8.16 / 6.43); W1 repvgg_a1 96 @640 (10.80 / 7.65).
+- Point B (>= 768 high, <= 18.1 / 11.4): U repvgg_a0 128 @768, @896 (13.41 / 8.33); U repvgg_a1 128 @768 (15.08 / 7.95),
+  @896 (17.99 / 10.68); U resnet18d 128 @768 (15.81 / 8.15); W1 repvgg_a0 128 @768 (11.23 / 8.05), @896 (14.14 / 9.82);
+  W1 repvgg_a0 96 @768 (10.81 / 8.04); W1 repvgg_a1 128 @768 (15.72 / 9.41); W1 resnet18d 128 @768 (16.14 / 9.59).
+- No HGNetV2 encoder passes: B2 is 13.2-13.4 ms PyTorch at 640, B4 17.8-18.1 ms.
