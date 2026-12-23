@@ -451,3 +451,25 @@ Cases that pass both engines (PyTorch / TensorRT ms):
   set as SCTNet-B's score at 768; its own score at 896 is about 79.8, so the value stands.
 - The warp (W1) on RepVGG-A1 costs 0.4-0.6 ms (PyTorch) and 1.3-1.5 ms (TensorRT). It misses point A by 0.11 ms in TensorRT (7.86 against
   7.75) and point B at 896, and passes B at 768.
+## W1-Distill (static horizon warp + teacher KD), 2026-12-23
+Job 1177537, 3090 (node40), 3.55 h, 160 epochs, finished normally. Code e12h1n 77b8eb9 (~/avrh-ws17), teacher cache
+as U-Distill, heights 384-576. Dev mIoU (408 frames):
+
+| height | 384 | 416 | 448 | 512 | 576 | 768 | 1024 |
+|---|---|---|---|---|---|---|---|
+| U-Distill | 77.38 | 77.48 | 78.64 | 79.53 | 80.24 | 80.82 | 80.52 |
+| W1-Distill | 78.20 | 78.39 | 79.21 | 80.05 | 80.17 | 80.94 | 80.53 |
+| W1-Distill - U-Distill | +0.82 | +0.91 | +0.57 | +0.52 | -0.07 | +0.12 | +0.01 |
+
+At equal T4 time (env-s1, W1 costs +0.5 ms PyTorch / +1.3 ms TensorRT at 384; U-Distill interpolated on U's
+times): W1-Distill@384 is +0.8 over U-Distill in PyTorch (14.02 ms) and +0.7 in TensorRT (10.65 ms). One seed.
+
+## Gate 2 queued, 2026-12-23
+Clone ~/avrh-ws18 at e12h1n 498670d (sent by bundle: GitHub fetch failed on the gateway). Weights fetched on the
+gateway: timm/repvgg_a1.rvgg_in1k, timm/vit_base_patch16_dinov3.lvd1689m. C-smoke 1179638 (U, repvgg_a1, 896,
+feature teacher, 60 steps): passed, 89 tests, peak 11.37 GiB allocated / 12.92 reserved, 0.42 s per step at 896.
+C1 1179639 (repvgg_a1, 512-896) and C2 1179640 (C1 + ViT-B/16 feature teacher), teacher cache as U-Distill, after the smoke.
+
+### Task 6 decision, 2026-12-23
+`distill_gate` at 384: U +1.18, W1 +1.22, both >= 0.5: **distillation is KEPT**. The warp's gain at 384 appears in both pairs of runs
+(+0.78 with CE, +0.82 distilled; the pairs share seed 0). The ViT network still misses the envelope: W1-Distill 78.20 at 14.0 ms.
