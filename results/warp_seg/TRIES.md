@@ -396,3 +396,16 @@ Clone ~/avrh-ws18 at e12h1n 498670d (sent by bundle: GitHub fetch failed on the 
 gateway: timm/repvgg_a1.rvgg_in1k, timm/vit_base_patch16_dinov3.lvd1689m. C-smoke 1179638 (U, repvgg_a1, 896,
 feature teacher, 60 steps): passed, 89 tests, peak 11.37 GiB allocated / 12.92 reserved, 0.42 s per step at 896.
 C1 1179639 (repvgg_a1, 512-896) and C2 1179640 (C1 + ViT-B/16 feature teacher), teacher cache as U-Distill, after the smoke.
+
+## Next steps after Cityscapes (agreed with Antoine, 2026-12-23; not started)
+To do once our model on Cityscapes is settled. Nothing here is queued.
+1. Training cost vs YOLO26-sem. Ultralytics publishes no training recipe or GPU-hours for the released weights; their
+   docs only show an example (100 epochs, imgsz 1024, from a -sem checkpoint). Rough estimate: a few hours on one 3090
+   for YOLO26s, close to our ~4 h per run, so no large GPU-hour win is expected. To get a hard number: time a 100-epoch
+   YOLO26s-sem Cityscapes run on a cluster 3090 (needs Antoine's go). Our side counts every run of the final recipe plus
+   the one-time teacher cache; exploration runs reported apart. Main claim stays accuracy at equal T4 latency.
+2. ADE20K as the next dataset. Full retraining from the same public backbone (DINOv3 / RepVGG) with a new 150-class
+   head, not a fine-tune of the Cityscapes model. U or C only (the W1 warp is road-specific). Teacher: public
+   Mask2Former Swin-L ADE20K weights; the teacher cache must be rebuilt over ~20k images. Cost guess 6-12 h per run on
+   a 3090, to be measured by a smoke. Bar: YOLO26-sem ADE20K at 640 px, n-x 38.8 / 45.6 / 47.4 / 49.7 / 51.5 mIoU.
+Sources: docs.ultralytics.com/tasks/semantic, docs.ultralytics.com/datasets/semantic/cityscapes (read 2026-12-23).
