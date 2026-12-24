@@ -562,3 +562,29 @@ Not proven: a too small receptive field as the cause of the drop above 640. The 
 the pooling pyramid, so the network does see the whole frame, though coarsely.
 A 1/4 skip or a stronger context block is a new network: it needs its own T4 timing first. Room left on conv-s1 (PyTorch /
 TensorRT): 0.75 / 1.21 ms at 640, 0.11 / 0.72 ms at 896.
+
+## Gate 2: C2 result and diagnosis, 2026-12-24
+C2 (job 1179640, C1 + DINOv3 ViT-B/16 feature teacher): COMPLETED on nodemm05 at 14:13 CET, 6.0 h. Dev mIoU
+(`diagnosis/C2_dev_eval.json`), C1 in brackets:
+
+| height | 512 | 640 | 768 | 896 | 1024 |
+|---|---|---|---|---|---|
+| C2 | 72.24 | 72.87 | 71.95 | 71.35 | 69.56 |
+| C1 | (71.52) | (72.31) | (72.26) | (71.94) | (70.64) |
+
+C2 is under both stop values (78.1 at 640, 79.7 at 896), so by the rule above it is "bad": go straight to P1.
+The feature teacher adds 0.6 at 512 / 640 and loses 0.3 to 1.1 above.
+
+Diagnosis (ws_diag 1183403, P100 node19, 5 min, FP32, clone ~/avrh-ws19 at cc9bf20; `diagnosis/C2.json`):
+
+| height | dev | dev_eval.json | dev_rebn | train (200 frames) |
+|---|---|---|---|---|
+| 640 | 72.72 | 72.87 | 72.71 | 85.72 |
+| 896 | 71.35 | 71.35 | 71.78 | 87.38 |
+
+The 0.1 agreement check fails at 640 (0.15) and holds at 896; as for C1, FP32 against bf16 is the likely cause, not verified.
+Losses, first / middle / last 10 epochs: seg 0.356 / 0.101 / 0.082, kd 1.148 / 0.164 / 0.121, feat 0.231 / 0.117 / 0.109.
+Per-class at 640, dev / train: truck 31.8 / 89.3, bus 58.5 / 94.3, train 71.0 / 96.7, wall 55.3 / 83.3,
+terrain 64.0 / 84.5, motorcycle 61.2 / 83.8, pole 55.8 / 61.4, traffic light 67.8 / 67.6.
+Reading: same picture as C1. Not BatchNorm (re-measured statistics change at most 0.4); a 13-16 point train/dev gap
+concentrated in rare large classes. Pole and traffic light stay low on training frames too (the 1/8 output).
