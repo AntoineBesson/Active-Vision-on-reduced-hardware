@@ -108,17 +108,18 @@ def pack_images(sources: Sequence[Path], out: Path, short: int = 288, quality: i
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     index: List[Tuple[int, int, int]] = []
-    counts, skipped, shard, offset = {}, 0, 0, 0
+    counts, qualities, skipped, shard, offset = {}, {}, 0, 0, 0
     if (out / "manifest.json").exists():
         if not append:
             raise FileExistsError(f"{out} is already packed (append=True adds sources)")
         old = json.loads((out / "manifest.json").read_text())
-        if (old["short"], old["quality"]) != (short, quality):
-            raise ValueError(f"{out} was packed with short {old['short']}, quality {old['quality']}")
+        if old["short"] != short:  # the JPEG quality may differ between sources: teacher and student see the same file
+            raise ValueError(f"{out} was packed with short side {old['short']}")
         index = [tuple(r) for r in np.load(out / "index.npy").tolist()]
         if len(index) != old["images"]:
             raise ValueError(f"{out}: index and manifest disagree, pack again")
         counts, skipped, shard = old["per_source"], old["skipped"], 1 + max(i[0] for i in index)
+        qualities = old.get("quality_per_source") or {k: old["quality"] for k in counts}
     names = [Path(s).name for s in sources]
     if len(set(names)) < len(names) or set(names) & set(counts):
         raise ValueError(f"source names must be new and distinct: {sorted(set(names) & set(counts)) or names}")
@@ -153,6 +154,7 @@ def pack_images(sources: Sequence[Path], out: Path, short: int = 288, quality: i
     np.save(tmp, np.array(index, dtype=np.int64).reshape(-1, 3))
     os.replace(tmp, out / "index.npy")
     m = {"images": len(index), "skipped": skipped, "per_source": counts, "short": short, "quality": quality,
+         "quality_per_source": {**qualities, **{n: quality for n in names}},
          "gigabytes": round(sum(i[2] for i in index) / 1e9, 2)}
     (out / "manifest.json").write_text(json.dumps(m, indent=1))
     return m

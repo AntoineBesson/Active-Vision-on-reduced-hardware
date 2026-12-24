@@ -167,7 +167,8 @@ def test_append_packs_a_dataset_in_parts(packed, tmp_path):
         t.addfile(info, io.BytesIO(raw))
     with pytest.raises(FileExistsError):
         pt.pack_images([tmp_path / "c.tar.gz"], root, short=128, workers=0)
-    m = pt.pack_images([tmp_path / "c.tar.gz"], root, short=128, workers=0, append=True)
+    m = pt.pack_images([tmp_path / "c.tar.gz"], root, short=128, quality=80, workers=0, append=True)
+    assert m["quality_per_source"] == {"a.zip": 90, "b.tar": 90, "c.tar.gz": 80}
     assert m["images"] == 23 and m["per_source"]["c.tar.gz"] == 1 and m["per_source"]["a.zip"] == 12
     ds = pt.PackedImages(root, 64, train=False)
     assert all(torch.equal(a, ds[i]) for i, a in enumerate(before)) and ds[22].shape == (3, 64, 64)
