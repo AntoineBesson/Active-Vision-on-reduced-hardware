@@ -81,6 +81,24 @@ def test_target_is_standardised_and_teacher_is_frozen():
     assert all(p.grad is None for p in c._teacher[0].parameters())
 
 
+def test_reads_compressed_tars(tmp_path):
+    with tarfile.open(tmp_path / "c.tar.gz", "w:gz") as t:
+        for i in range(3):
+            info, raw = tarfile.TarInfo(f"d/{i}.jpg"), _jpeg(200 + i)
+            info.size = len(raw)
+            t.addfile(info, io.BytesIO(raw))
+    (tmp_path / "d.tgz").write_bytes((tmp_path / "c.tar.gz").read_bytes())
+    assert len(list(pt.iter_images(tmp_path / "c.tar.gz"))) == 3 and len(list(pt.iter_images(tmp_path))) == 6
+
+
+def test_accumulation_runs_and_must_divide_the_batch(packed, tmp_path):
+    with pytest.raises(ValueError, match="multiple of accum"):
+        _go(packed[0], tmp_path / "bad", 1, accum=3)
+    _, row = _go(packed[0], tmp_path / "acc", 1, accum=2)
+    assert row["epoch"] == 1 and np.isfinite(row["loss"])
+    assert torch.load(tmp_path / "acc" / "last.pt", weights_only=False)["config"]["accum"] == 2
+
+
 def _go(root, run, epochs, **kw):
     torch.manual_seed(0)
     enc = timm.create_model("resnet18d", features_only=True, out_indices=(-3, -2, -1))
