@@ -473,3 +473,40 @@ C1 1179639 (repvgg_a1, 512-896) and C2 1179640 (C1 + ViT-B/16 feature teacher), 
 ### Task 6 decision, 2026-12-23
 `distill_gate` at 384: U +1.18, W1 +1.22, both >= 0.5: **distillation is KEPT**. The warp's gain at 384 appears in both pairs of runs
 (+0.78 with CE, +0.82 distilled; the pairs share seed 0). The ViT network still misses the envelope: W1-Distill 78.20 at 14.0 ms.
+## Next steps after Cityscapes (agreed with Antoine, 2026-12-23; not started)
+To do once our model on Cityscapes is settled. Nothing here is queued.
+1. Training cost vs YOLO26-sem. Corrected 2026-12-24: the recipe is stored in the released checkpoints (`train_args`):
+   start from yolo26{s,m}-seg.pt (Objects365 150 epochs, then COCO), Cityscapes 240 epochs, imgsz 1024, batch 16. So a
+   100-epoch run would not measure it, and the pretraining has to be counted too. Our side counts every run of the final
+   recipe plus the one-time teacher cache; exploration runs reported apart. Main claim stays accuracy at equal T4 latency.
+2. ADE20K as the next dataset. Full retraining from the same public backbone (DINOv3 / RepVGG) with a new 150-class
+   head, not a fine-tune of the Cityscapes model. U or C only (the W1 warp is road-specific). Teacher: public
+   Mask2Former Swin-L ADE20K weights; the teacher cache must be rebuilt over ~20k images. Cost guess 6-12 h per run on
+   a 3090, to be measured by a smoke. Bar: YOLO26-sem ADE20K at 640 px, n-x 38.8 / 45.6 / 47.4 / 49.7 / 51.5 mIoU.
+Sources: docs.ultralytics.com/tasks/semantic, docs.ultralytics.com/datasets/semantic/cityscapes (read 2026-12-23).
+
+## Gate 2: C1 result, 2026-12-24
+C1 (1179639, U + repvgg_a1 encoder, train heights 512-896, teacher KD as U-Distill, 160 epochs) COMPLETED in 4.39 h on
+nodemm05 (3090), peak 10.7 GiB allocated / 12.27 reserved. Dev mIoU (408 frames):
+
+| height | 512 | 640 | 768 | 896 | 1024 |
+|---|---|---|---|---|---|
+| C1 | 71.52 | 72.31 | 72.26 | 71.94 | 70.64 |
+| U-Distill (ViT-S) | 79.53 | - | 80.82 | - | 80.52 |
+
+Reading: about 8 points under U-Distill at 512 and 768, and it peaks at 640. Far below the Gate 2 bars (point A: 640 at
+<= 11.3 / 7.75 ms, accuracy of YOLO26s at 0.75, 79.4 val). On conv-s1 timings U repvgg_a1 128 @640 is 10.55 / 6.54 ms,
+so the speed is there but not the accuracy. C2 (C1 + ViT-B/16 feature teacher) running since 2026-12-24 08:11 CET.
+
+### C1 verdict and diagnosis, written before the diagnosis is run, 2026-12-24
+C1 is under both stop values as scored (640: 72.31 < 78.1; 896: 71.94 < 79.7). Before closing it, one check of the
+scoring conditions, because the curve is odd: flat from 640 to 896 and lower at 1024, with the same data and teacher that
+give the ViT 79.5-80.8. Hypothesis, not verified: the BatchNorm running averages were measured on zoomed-out frames with
+grey padding and on four mixed heights, and do not fit whole frames at one height. The ViT encoder has no BatchNorm.
+`scripts/diagnose_run.py` (inference only, weights untouched) scores dev as saved, dev with the statistics re-measured on
+200 whole training frames, and 200 other training frames, at 640 and 896; U-Distill at 512 is the reference. Reading:
+* re-measured gains >= 2 points: the recipe has a BatchNorm fault. The re-measured scores are still read against the same
+  gates; re-measuring is allowed in the final recipe because it only uses training frames.
+* no gain, train score near dev: the network underfits. Train far above dev, much more than for U-Distill: it generalises
+  badly from its ImageNet weights.
+The same check applies to C2.
