@@ -409,3 +409,16 @@ To do once our model on Cityscapes is settled. Nothing here is queued.
    Mask2Former Swin-L ADE20K weights; the teacher cache must be rebuilt over ~20k images. Cost guess 6-12 h per run on
    a 3090, to be measured by a smoke. Bar: YOLO26-sem ADE20K at 640 px, n-x 38.8 / 45.6 / 47.4 / 49.7 / 51.5 mIoU.
 Sources: docs.ultralytics.com/tasks/semantic, docs.ultralytics.com/datasets/semantic/cityscapes (read 2026-12-23).
+
+## Gate 2: C1 result, 2026-12-24
+C1 (1179639, U + repvgg_a1 encoder, train heights 512-896, teacher KD as U-Distill, 160 epochs) COMPLETED in 4.39 h on
+nodemm05 (3090), peak 10.7 GiB allocated / 12.27 reserved. Dev mIoU (408 frames):
+
+| height | 512 | 640 | 768 | 896 | 1024 |
+|---|---|---|---|---|---|
+| C1 | 71.52 | 72.31 | 72.26 | 71.94 | 70.64 |
+| U-Distill (ViT-S) | 79.53 | - | 80.82 | - | 80.52 |
+
+Reading: about 8 points under U-Distill at 512 and 768, and it peaks at 640. Far below the Gate 2 bars (point A: 640 at
+<= 11.3 / 7.75 ms, accuracy of YOLO26s at 0.75, 79.4 val). On conv-s1 timings U repvgg_a1 128 @640 is 10.55 / 6.54 ms,
+so the speed is there but not the accuracy. C2 (C1 + ViT-B/16 feature teacher) running since 2026-12-24 08:11 CET.
