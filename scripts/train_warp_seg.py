@@ -32,6 +32,9 @@ from warp_seg.model import WarpDINOv3SegNet  # noqa: E402
 from warp_seg.train import HEIGHTS, TrainConfig, evaluate, gate1, run_training, warp_hw  # noqa: E402
 
 
+DEFAULTS = dict(lr_backbone=None, lr_head=1e-3, weight_decay=0.01, epochs=160, batch=8)
+
+
 def _ints(s: str):
     return [int(v) for v in s.split(",") if v.strip()]
 
@@ -69,12 +72,17 @@ def _device() -> str:
 
 def cmd_train(a) -> None:
     split = load_split(a.split) if a.split else load_split()
+    if a.recipe == "sgd-crop":  # PIDNet's published values (arXiv 2206.02066), unless given by hand
+        for k, v in dict(lr_backbone=1e-2, lr_head=1e-2, weight_decay=5e-4, epochs=484, batch=12).items():
+            if getattr(a, k) == DEFAULTS[k]:
+                setattr(a, k, v)
     if a.lr_backbone is None:
         a.lr_backbone = 3e-4 if a.encoder else 1e-4
     cfg = TrainConfig(name=a.name, mode=a.mode, head=a.head, depth=a.depth, heights=_ints(a.heights),
                       stem_scale=a.stem_scale, eval_height=monitor_height(_ints(a.heights)),
                       encoder=a.encoder, dec_ch=a.dec_ch, lam_feat=a.lam_feat if a.feat_teacher else 0.0,
-                      feat_teacher=a.feat_teacher, encoder_weights=a.encoder_weights,
+                      feat_teacher=a.feat_teacher, encoder_weights=a.encoder_weights, recipe=a.recipe,
+                      crop=tuple(_ints(a.crop)), zoom=(0.5, 2.0) if a.recipe == "sgd-crop" else (0.5, 1.5),
                       encoder_sha256=hashlib.sha256(Path(a.encoder_weights).read_bytes()).hexdigest()
                       if a.encoder_weights else "",
                       epochs=a.epochs, batch=a.batch, lr_backbone=a.lr_backbone, lr_head=a.lr_head,
@@ -181,13 +189,16 @@ def main(argv=None) -> None:
                                                       "e.g. vit_base_patch16_dinov3.lvd1689m")
     t.add_argument("--lam-feat", type=float, default=0.5, help="used only with --feat-teacher")
     t.add_argument("--heights", default=",".join(map(str, HEIGHTS)), help="one value = single-height run")
-    t.add_argument("--epochs", type=int, default=160)
-    t.add_argument("--batch", type=int, default=8)
+    t.add_argument("--recipe", default="adamw", choices=["adamw", "sgd-crop"],
+                   help="sgd-crop: PIDNet's published values replace the defaults of epochs, batch, lr and weight decay")
+    t.add_argument("--crop", default="1024,1024", help="sgd-crop only")
+    t.add_argument("--epochs", type=int, default=DEFAULTS["epochs"])
+    t.add_argument("--batch", type=int, default=DEFAULTS["batch"])
     t.add_argument("--lr-backbone", type=float, default=None,
                    help="default 1e-4 (ViT) / 3e-4 (--encoder, Gate 2 recipe)")
-    t.add_argument("--lr-head", type=float, default=1e-3)
+    t.add_argument("--lr-head", type=float, default=DEFAULTS["lr_head"])
     t.add_argument("--layer-decay", type=float, default=0.85)
-    t.add_argument("--weight-decay", type=float, default=0.01)
+    t.add_argument("--weight-decay", type=float, default=DEFAULTS["weight_decay"])
     t.add_argument("--warmup-epochs", type=float, default=5.0)
     t.add_argument("--seed", type=int, default=0)
     t.add_argument("--eval-every", type=int, default=20)

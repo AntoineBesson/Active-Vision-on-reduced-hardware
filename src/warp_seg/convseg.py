@@ -70,6 +70,7 @@ class ConvSegNet(nn.Module):
             self.register_load_state_dict_post_hook(lambda module, keys: module._reset_fronts())
         self.front = self._make_front(self.warp_hw)
         self._fronts: Dict[Tuple[int, int], nn.Module] = {self.warp_hw: self.front}  # per height, not registered
+        self.raw_input = False
         self.keep_features, self.kept = False, None  # training: the features a teacher is compared with
         self.register_buffer("mean", torch.tensor(IMAGENET_MEAN).view(1, 3, 1, 1), persistent=False)
         self.register_buffer("std", torch.tensor(IMAGENET_STD).view(1, 3, 1, 1), persistent=False)
@@ -110,7 +111,8 @@ class ConvSegNet(nn.Module):
         return self.encoder((image - self.mean.to(image.dtype)) / self.std.to(image.dtype))
 
     def logits(self, frame: torch.Tensor) -> Tuple[torch.Tensor, WarpOut]:
-        w = self.front(frame)
+        # raw_input: training on random crops, already at the scale the network should see
+        w = WarpOut(frame, None, None, None, None) if self.raw_input and self.training else self.front(frame)
         f8, f16, f32 = self.features(w.image)
         if self.keep_features:
             self.kept = (w.image, f16, f32)

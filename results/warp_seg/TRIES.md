@@ -588,3 +588,17 @@ Per-class at 640, dev / train: truck 31.8 / 89.3, bus 58.5 / 94.3, train 71.0 / 
 terrain 64.0 / 84.5, motorcycle 61.2 / 83.8, pole 55.8 / 61.4, traffic light 67.8 / 67.6.
 Reading: same picture as C1. Not BatchNorm (re-measured statistics change at most 0.4); a 13-16 point train/dev gap
 concentrated in rare large classes. Pole and traffic light stay low on training frames too (the 1/8 output).
+
+### Gate 2 verdict and control run C3, 2026-12-24 (C3 written before any run; waits for Antoine's decision)
+Gate 2 is a STOP: both runs are under both stop values. The DINOv3 feature loss is dropped (+0.56 at 640, -0.59 at 896; the
+rule asked for +0.5 at both). It copied the features on Cityscapes images only, so it says little about P1.
+Doubt about our reading: PIDNet-S also starts from ImageNet weights, is trained on Cityscapes alone, and reaches 77.1 at
+768 and 78.8 at 1024 on val, where C1 and C2 get 72.0-72.3 at 768 on dev (dev and val are not the same cities, and PIDNet
+trains on all 18 cities). So ImageNet weights do not explain the whole gap; the recipe may. Ours was made for the ViT:
+AdamW, 160 epochs, and mostly whole views, which let a conv net learn the layout of the training cities by heart.
+C3 = C1 (same network, ImageNet weights, Mask2Former KD, 15 cities, seed 0) with PIDNet's published values
+(arXiv 2206.02066): SGD momentum 0.9 lr 0.01 poly 0.9, weight decay 5e-4, 484 epochs, batch 12, crops 1024x1024 at scale 0.5-2.
+Not copied: its boundary and hard-pixel losses. `--recipe sgd-crop`. Expected ~14 h on a 3090.
+Reading at 640 and 768 against C1: +3 or more = the recipe was a main cause and P1 is fine-tuned with C3's recipe; under +1
+= the recipe is not the problem. In between: both matter. C3 is a third run on dev beyond the two of Gate 2: it is a diagnosis,
+though its scores are still read against the unchanged gate values.

@@ -20,7 +20,7 @@ sys.path.insert(0, str(ROOT))
 pytest.importorskip("timm")
 
 from scripts import cache_teacher, train_warp_seg as tws  # noqa: E402
-from warp_seg.data import IGNORE, CityscapesFine, augment_batch  # noqa: E402
+from warp_seg.data import IGNORE, CityscapesFine, augment_batch, random_crop_batch  # noqa: E402
 from warp_seg.distill import dense_probs, distill_gate, encode_topk, kd_loss, load_manifest, warp_teacher  # noqa: E402
 from warp_seg.train import TrainConfig, _current_config  # noqa: E402
 
@@ -129,7 +129,9 @@ class _FakeTeacher:
 
 @pytest.mark.parametrize("variant", [["--mode", "U"], ["--mode", "W2", "--alpha-hold-epochs", "0",
                                                       "--alpha-full-epoch", "1"],
-                                     ["--mode", "U", "--stem-scale", "2"]])
+                                     ["--mode", "U", "--stem-scale", "2"],
+                                     ["--mode", "U", "--encoder", "resnet18d", "--dec-ch", "32", "--heights", "32,64",
+                                      "--recipe", "sgd-crop", "--crop", "64,96"]])
 def test_cache_train_resume_eval(tmp_path, variant, monkeypatch):
     from tests.test_warp_seg_train import _fake_cityscapes
 
@@ -159,7 +161,8 @@ def test_cache_train_resume_eval(tmp_path, variant, monkeypatch):
     steps = len(CityscapesFine(cs, ["aachen", "bochum"])) // 2
     tws.main(args + ["--max-steps", str(steps)])  # one epoch, then resume
     assert not (run / "weights.pt").exists()
-    tws.main(args + ["--eval-heights", "32,48"])
+    hs = "32,64" if "sgd-crop" in variant else "32,48"
+    tws.main(args + ["--eval-heights", hs])
     logs = [json.loads(line) for line in (run / "log.jsonl").read_text().splitlines()]
     assert logs[-1]["step"] == 2 * steps and all(r["kd_loss"] > 0 and np.isfinite(r["loss"]) for r in logs)
     if "W2" in variant:
@@ -168,4 +171,33 @@ def test_cache_train_resume_eval(tmp_path, variant, monkeypatch):
     else:
         extra = 0.0
     assert logs[-1]["loss"] == pytest.approx(logs[-1]["seg_loss"] + logs[-1]["kd_loss"] + extra, rel=1e-4)
-    assert set(json.loads((run / "dev_eval.json").read_text())["heights"]) == {"32", "48"}
+    assert set(json.loads((run / "dev_eval.json").read_text())["heights"]) == set(hs.split(","))
+    if "sgd-crop" in variant:  # PIDNet's values unless given by hand (epochs and batch are given here)
+        c = json.loads((run / "run.json").read_text())["config"]
+        assert (c["lr_head"], c["lr_backbone"], c["weight_decay"], c["epochs"], c["batch"]) == (1e-2, 1e-2, 5e-4, 2, 2)
+        assert c["zoom"] == [0.5, 2.0] and c["crop"] == [64, 96]
+
+
+def test_random_crops_show_the_same_place_in_image_labels_and_teacher():
+    h, w, n = 128, 256, 64
+    ys, xs = torch.meshgrid(torch.arange(h), torch.arange(w), indexing="ij")
+    lab = ((ys // 32) * 4 + xs // 64).to(torch.uint8)  # 16 blocks, each its own class
+    img = torch.stack((xs * 255 // w, ys * 255 // h, lab * 10)).to(torch.uint8)
+    p = F.one_hot(lab.long(), 19).permute(2, 0, 1).float()
+    p = F.avg_pool2d(p, 4)
+    idx, logp = (v.expand(n, -1, -1, -1) for v in _cache(p))
+    gen = torch.Generator().manual_seed(0)
+    x, y, theta = random_crop_batch(img.expand(n, -1, -1, -1), lab.expand(n, -1, -1), gen, (128, 128), jitter=0.0)
+    assert x.shape == (n, 3, 128, 128) and y.shape == (n, 128, 128) and y.dtype == torch.int64
+    ok = y != IGNORE
+    assert 0.7 < ok.float().mean() < 1 and abs(float(x[:, 2][~ok].mean()) - 0.5) < 0.05  # grey outside the frame
+    spread = F.max_pool2d(y.float()[:, None], 5, 1, 2) + F.max_pool2d(-y.float()[:, None], 5, 1, 2)
+    same = (spread[:, 0] == 0) & ok  # away from class borders
+    same[:, [0, -1]] = same[:, :, [0, -1]] = False  # and from a frame edge that falls on the crop's edge
+    assert (x[:, 2][same] * 255 / 10 - y[same]).abs().max() < 0.2
+    q, inside = warp_teacher(idx, logp, theta, (32, 32))
+    assert q.shape[-2:] == (32, 32)
+    cell = same[:, 2::4, 2::4] & inside
+    assert cell.float().mean() > 0.4 and (q.argmax(1)[cell] == y[:, 2::4, 2::4][cell]).float().mean() > 0.98
+    s = 128 / (256 * theta[:, 0, 0].abs())  # scale of the frame inside the crop
+    assert s.min() < 0.7 and s.max() > 1.8 and (theta[:, 0, 0] < 0).any() and (theta[:, 0, 0] > 0).any()

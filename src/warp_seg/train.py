@@ -27,7 +27,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from .data import IGNORE, augment_batch
+from .data import IGNORE, augment_batch, random_crop_batch
 from .distill import kd_loss, warp_teacher
 from .frontend import unwarp_logits
 
@@ -92,6 +92,10 @@ class TrainConfig:
     # + lam_feat * (1 - cosine) between its features and a frozen DINOv3's (timm name); 0 = off
     lam_feat: float = 0.0
     feat_teacher: str = ""
+    # "sgd-crop" (control run C3): SGD momentum 0.9 with poly decay, random scale 0.5-2 and random crops, as
+    # PIDNet and most small conv nets are trained; "adamw" is the recipe of every earlier run
+    recipe: str = "adamw"
+    crop: Tuple[int, int] = (1024, 1024)  # sgd-crop only; heights then only matter for evaluation
     max_steps: Optional[int] = None  # smoke tests
     notes: Dict[str, str] = field(default_factory=dict)
 
@@ -100,6 +104,12 @@ class TrainConfig:
             raise ValueError(f"mode {self.mode!r} not in U, W1, W2")
         if self.loss not in ("ce", "ohem"):
             raise ValueError(f"loss {self.loss!r} not in ce, ohem")
+        if self.recipe not in ("adamw", "sgd-crop"):
+            raise ValueError(f"recipe {self.recipe!r} not in adamw, sgd-crop")
+        self.crop = tuple(int(v) for v in self.crop)
+        if self.recipe == "sgd-crop" and (not self.encoder or self.mode != "U" or self.lam_feat > 0
+                                          or any(v % 32 for v in self.crop)):
+            raise ValueError("sgd-crop: ConvSegNet, mode U, no feature teacher, crop sizes multiples of 32")
         scale = 10.0 if self.loss == "ohem" else 1.0
         if self.lam_smooth is None:
             self.lam_smooth = 0.1 * scale
@@ -317,7 +327,11 @@ def run_training(cfg: TrainConfig, model: nn.Module, train_set, dev_set, out_dir
             groups.append({"params": [p for _, p in named], "lr": cfg.lr_head, "base_lr": cfg.lr_head,
                            "weight_decay": wd, "names": [f"feat.{n}" for n, _ in named]})
     trained = [p for g in groups for p in g["params"]]
-    opt = torch.optim.AdamW([{k: v for k, v in g.items() if k != "names"} for g in groups], betas=(0.9, 0.999))
+    crops = cfg.recipe == "sgd-crop"
+    groups = [{k: v for k, v in g.items() if k != "names"} for g in groups]
+    opt = torch.optim.SGD(groups, momentum=0.9) if crops else torch.optim.AdamW(groups, betas=(0.9, 0.999))
+    if crops:
+        model.raw_input = True
     use_bf16 = cfg.bf16 and str(device).startswith("cuda")
     per_epoch = len(train_set) // cfg.batch
     if per_epoch < 1:
@@ -355,13 +369,16 @@ def run_training(cfg: TrainConfig, model: nn.Module, train_set, dev_set, out_dir
                 wait += time.time() - t_data
                 h = height_for_step(cfg.heights, cfg.seed, step)
                 model.set_warp_hw(warp_hw(h, cfg.frame_hw))
-                f = lr_factor(step, total, warmup)
+                f = (1 - step / total) ** 0.9 if crops else lr_factor(step, total, warmup)
                 for g in opt.param_groups:
                     g["lr"] = g["base_lr"] * f
                 img, lab = img.to(device, non_blocking=True), lab.to(device, non_blocking=True)
-                x, y, theta = augment_batch(img, lab, gen, cfg.zoom, cfg.flip, cfg.jitter, return_theta=True)
-                if tuple(x.shape[-2:]) != cfg.frame_hw:
-                    raise ValueError(f"frames are {tuple(x.shape[-2:])}, the model expects {cfg.frame_hw}")
+                if tuple(img.shape[-2:]) != cfg.frame_hw:
+                    raise ValueError(f"frames are {tuple(img.shape[-2:])}, the model expects {cfg.frame_hw}")
+                if crops:
+                    x, y, theta = random_crop_batch(img, lab, gen, cfg.crop, cfg.zoom, cfg.flip, cfg.jitter)
+                else:
+                    x, y, theta = augment_batch(img, lab, gen, cfg.zoom, cfg.flip, cfg.jitter, return_theta=True)
                 opt.zero_grad(set_to_none=True)
                 if cfg.mode == "W2":
                     alpha = alpha_at(step / per_epoch, cfg)
@@ -385,13 +402,14 @@ def run_training(cfg: TrainConfig, model: nn.Module, train_set, dev_set, out_dir
                     r_sm, r_en = density_reg(wout.dens)
                     loss = seg + cfg.lam_smooth * r_sm + cfg.lam_ent * r_en
                 if cfg.lam_kd > 0:
-                    probs, inside = warp_teacher(*(t.to(device, non_blocking=True) for t in teach), theta)
+                    probs, inside = warp_teacher(*(t.to(device, non_blocking=True) for t in teach), theta,
+                                                 tuple(v // 4 for v in cfg.crop) if crops else None)
                     kd = kd_loss(logits, probs, inside, y, cfg.kd_temp, IGNORE)
                     loss = loss + cfg.lam_kd * kd
                 if ft is not None:
                     loss = loss + cfg.lam_feat * ft
                 loss.backward()
-                gn = torch.nn.utils.clip_grad_norm_(trained, cfg.grad_clip)
+                gn = torch.nn.utils.clip_grad_norm_(trained, float("inf") if crops else cfg.grad_clip)
                 opt.step()
                 loss_sum = loss_sum + loss.detach()  # stays on the GPU: no sync per step
                 n += 1

@@ -144,6 +144,35 @@ class CityscapesFine(torch.utils.data.Dataset):
             return pair + (torch.from_numpy(t["idx"]), torch.from_numpy(t["logp"]))
 
 
+def random_crop_batch(images: torch.Tensor, labels: torch.Tensor, gen: torch.Generator, crop: Tuple[int, int],
+                      scale: Tuple[float, float] = (0.5, 2.0), flip: bool = True, jitter: float = 0.25):
+    """The usual segmentation augmentation: scale the frame (uniform in ``scale``), cut a random ``crop`` out of
+    it, flip. The network then sees a part of the scene at an unknown scale, never the whole layout.
+
+    Returns ``(x, y, theta)`` as ``augment_batch(..., return_theta=True)``, at the size of the crop. A crop larger
+    than the scaled frame is padded with mean grey (labels 255)."""
+    b, _, h, w = images.shape
+    s = scale[0] + (scale[1] - scale[0]) * torch.rand(b, generator=gen)
+    ry, rx = crop[0] / (s * h), crop[1] / (s * w)
+    cx = (torch.rand(b, generator=gen) * 2 - 1) * (1 - rx).abs()
+    cy = (torch.rand(b, generator=gen) * 2 - 1) * (1 - ry).abs()
+    sx = torch.where(torch.rand(b, generator=gen) < 0.5, -rx, rx) if flip else rx
+    theta = torch.zeros(b, 2, 3)
+    theta[:, 0, 0], theta[:, 0, 2], theta[:, 1, 1], theta[:, 1, 2] = sx, cx, ry, cy
+    x, y = _sample(images, labels, theta, crop)
+    return photometric_jitter(x, jitter, gen), y, theta
+
+
+def _sample(images: torch.Tensor, labels: torch.Tensor, theta: torch.Tensor, hw: Tuple[int, int]):
+    grid = F.affine_grid(theta.to(images.device), [len(images), 3, *hw], align_corners=False)
+    pad = 0.5
+    x = F.grid_sample(images.float().div_(255) - pad, grid, mode="bilinear", padding_mode="zeros",
+                      align_corners=False) + pad
+    y = (labels.float() + 1).unsqueeze(1)  # 0 = outside the frame after sampling
+    y = F.grid_sample(y, grid, mode="nearest", padding_mode="zeros", align_corners=False).squeeze(1)
+    return x, (torch.where(y == 0, torch.full_like(y, IGNORE + 1), y) - 1).long()
+
+
 def photometric_jitter(x: torch.Tensor, strength: float, gen: torch.Generator) -> torch.Tensor:
     """Per-sample brightness, contrast and saturation in ``[1 - s, 1 + s]`` on (B, 3, H, W) in [0, 1]."""
     if strength <= 0:
@@ -173,7 +202,6 @@ def augment_batch(images: torch.Tensor, labels: torch.Tensor, gen: torch.Generat
     mean grey (labels 255). Labels are resampled nearest, never interpolated. ``return_theta`` adds
     the (B, 2, 3) sampling transform, for a teacher that must see the same view."""
     b, _, h, w = images.shape
-    dev = images.device
     lo, hi = math.log(zoom[0]), math.log(zoom[1])
     r = torch.exp(lo + (hi - lo) * torch.rand(b, generator=gen))
     # window centre: anywhere that keeps the window inside the frame (r <= 1) or the frame inside it
@@ -186,12 +214,6 @@ def augment_batch(images: torch.Tensor, labels: torch.Tensor, gen: torch.Generat
     theta = torch.zeros(b, 2, 3)
     theta[:, 0, 0], theta[:, 0, 2] = sx, cx
     theta[:, 1, 1], theta[:, 1, 2] = r, cy
-    grid = F.affine_grid(theta.to(dev), [b, 3, h, w], align_corners=False)
-    x = images.float().div_(255)
-    pad = 0.5
-    x = F.grid_sample(x - pad, grid, mode="bilinear", padding_mode="zeros", align_corners=False) + pad
-    y = (labels.float() + 1).unsqueeze(1)  # 0 = outside the frame after sampling
-    y = F.grid_sample(y, grid, mode="nearest", padding_mode="zeros", align_corners=False).squeeze(1)
-    y = torch.where(y == 0, torch.full_like(y, IGNORE + 1), y) - 1
+    x, y = _sample(images, labels, theta, (h, w))
     x = photometric_jitter(x, jitter, gen)
-    return (x, y.long(), theta) if return_theta else (x, y.long())
+    return (x, y, theta) if return_theta else (x, y)

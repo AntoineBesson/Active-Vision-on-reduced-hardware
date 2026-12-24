@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 import math
 from pathlib import Path
-from typing import Any, Dict, Tuple, Union
+from typing import Any, Dict, Optional, Tuple, Union
 
 import numpy as np
 import torch
@@ -50,13 +50,14 @@ def dense_probs(idx: torch.Tensor, logp: torch.Tensor, num_classes: int = NUM_CL
     return p / p.sum(1, keepdim=True)
 
 
-def warp_teacher(idx: torch.Tensor, logp: torch.Tensor, theta: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+def warp_teacher(idx: torch.Tensor, logp: torch.Tensor, theta: torch.Tensor,
+                 hw: Optional[Tuple[int, int]] = None) -> Tuple[torch.Tensor, torch.Tensor]:
     """The teacher under the image's own ``theta`` (``augment_batch``): ``(probs, inside)`` at the cache
-    resolution. ``theta`` is in normalised coordinates, so the crop, scale and flip are the image's
+    resolution, or at ``hw`` (random crops: the crop size / 4). ``theta`` is in normalised coordinates, so the crop, scale and flip are the image's
     exactly. Probabilities (never class indices) are interpolated; ``inside`` is False wherever a
     sample touches the zoom-out padding."""
     p = dense_probs(idx, logp)
-    grid = F.affine_grid(theta.to(p.device, p.dtype), list(p.shape), align_corners=False)
+    grid = F.affine_grid(theta.to(p.device, p.dtype), [*p.shape[:2], *(hw or p.shape[-2:])], align_corners=False)
     q = F.grid_sample(p, grid, mode="bilinear", padding_mode="zeros", align_corners=False)
     mass = q.sum(1, keepdim=True)
     return q / mass.clamp(min=_EPS), mass[:, 0] > 1 - 1e-3
