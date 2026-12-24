@@ -75,7 +75,7 @@ def test_target_is_standardised_and_teacher_is_frozen():
     feats = [torch.randn(6, 8, 4, 4, requires_grad=True), torch.randn(6, 16, 2, 2, requires_grad=True)]
     before = c.norm.running_mean.clone()
     c.train()
-    c(x, feats)[0].backward()
+    c(x, feats).backward()
     assert all(f.grad.abs().sum() > 0 for f in feats) and torch.equal(before, c.norm.running_mean)
     assert not any("teacher" in k for k in c.state_dict()) and len(list(c.parameters())) == 4
     assert all(p.grad is None for p in c._teacher[0].parameters())
@@ -134,3 +134,42 @@ def test_learns_resumes_and_feeds_the_segmentation_network(packed, tmp_path):
     bad = [a if a != "resnet18d" else "repvgg_a0" for a in args]
     with pytest.raises(SystemExit, match="holds resnet18d"):
         tws.main(bad)
+
+
+def test_append_packs_a_dataset_in_parts(packed, tmp_path):
+    root, _ = packed
+    before = [pt.PackedImages(root, 64, train=False)[i] for i in range(22)]
+    with tarfile.open(tmp_path / "c.tar.gz", "w:gz") as t:
+        t.addfile(tarfile.TarInfo("folder.jpg.txt"))
+        link = tarfile.TarInfo("link.jpg")
+        link.type, link.linkname = tarfile.SYMTYPE, "nowhere.jpg"
+        t.addfile(link)
+        info, raw = tarfile.TarInfo("x.jpg"), _jpeg(500)
+        info.size = len(raw)
+        t.addfile(info, io.BytesIO(raw))
+    with pytest.raises(FileExistsError):
+        pt.pack_images([tmp_path / "c.tar.gz"], root, short=128, workers=0)
+    m = pt.pack_images([tmp_path / "c.tar.gz"], root, short=128, workers=0, append=True)
+    assert m["images"] == 23 and m["per_source"]["c.tar.gz"] == 1 and m["per_source"]["a.zip"] == 12
+    ds = pt.PackedImages(root, 64, train=False)
+    assert all(torch.equal(a, ds[i]) for i, a in enumerate(before)) and ds[22].shape == (3, 64, 64)
+    with pytest.raises(ValueError, match="new and distinct"):
+        pt.pack_images([tmp_path / "c.tar.gz"], root, short=128, workers=0, append=True)
+
+
+def test_accumulated_step_equals_the_full_batch():
+    torch.manual_seed(0)
+    c = pt.CopyTeacher((8, 16), TEACHER, pretrained=False, **SMALL)
+    x, f = torch.randn(4, 3, 64, 64), [torch.randn(4, 8, 4, 4), torch.randn(4, 16, 2, 2)]
+    c.measure(x)
+    c(x, f).backward()
+    full = [p.grad.clone() for p in c.parameters()]
+    c.zero_grad()
+    for k in (slice(0, 2), slice(2, 4)):
+        (c(x[k], [v[k] for v in f]) / 2).backward()
+    assert all(torch.allclose(a, p.grad, atol=1e-6) for a, p in zip(full, c.parameters()))
+
+
+def test_smoke_leaves_no_weights(packed, tmp_path):
+    _, row = _go(packed[0], tmp_path / "s", 4, max_steps=2, accum=2)
+    assert row["epoch"] == 1 and not list((tmp_path / "s").glob("*.pt"))

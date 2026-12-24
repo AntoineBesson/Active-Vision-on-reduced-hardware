@@ -8,7 +8,7 @@
 #   sbatch --job-name=ws_pre --output=$HOME/avrh_jobs/%x_%j.out \
 #       --export=ALL,REPO=$HOME/avrh-ws20,NAME=P1 scripts/cluster/pretrain_encoder.sh
 # DATA = folder made by `pretrain_encoder pack` (copied to local /tmp). EXTRA = more `train` arguments; smoke:
-#   EXTRA="--max-steps 600 --epochs 1", which reports images/s, the share of time waiting for data and the memory.
+#   NAME=P1-smoke EXTRA="--max-steps 600" (its own NAME: it writes the same log.jsonl), which reports images/s, the share of time waiting for data and the memory.
 set -euo pipefail
 : "${NAME:?}" "${REPO:?}" "${DATA:=$HOME/avrh_data/pretrain288}"
 module purge
@@ -16,7 +16,7 @@ module load python/3.12.3
 unset PYTHONPATH
 source ~/avrh-venv/bin/activate
 [ -d "$HOME/avrh_libs" ] && export LD_LIBRARY_PATH="$HOME/avrh_libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-export HF_HUB_OFFLINE=1 PYTHONUNBUFFERED=1
+export HF_HUB_OFFLINE=1 PYTHONUNBUFFERED=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 TMPD=/tmp/avrh_pre_$SLURM_JOB_ID
 trap 'rm -rf "$TMPD"' EXIT TERM INT
 mkdir -p "$TMPD"

@@ -549,3 +549,16 @@ stop values (78.1 at 640, 79.7 at 896). Nothing below is queued.
   pretraining of a small conv net are smaller (DreamTeacher, ResNet-50 on ADE20K: +1.6), so a win from P1 alone is unlikely.
 * C1's level is ordinary for its size: PSPNet-ResNet-18 from ImageNet weights is reported at 73.4 val with a short and
   76.3 with a long training, and 77.8 / 79.0 when copying a segmentation teacher's features (arXiv 2604.25530).
+
+### External review of 40883dc, 2026-12-24 (before any P1 run)
+Fixed: gradient accumulation (batch 512 = 2 x 256; BatchNorm sees 256), gradients freed before the forward pass, no cosine
+in training steps, `expandable_segments`, real bf16 check, archives with odd members and `.tar.gz`, no ImageNet weights
+loaded before `--encoder-weights`, a smoke writes no weights. `pack --append` packs a dataset in parts, because raw
+ImageNet (~138 GB) may not fit the home quota. Memory: we count 13.5 GiB of saved activations at 512 images (28.4 MB an
+image, CPU, bf16) where the review counts 19.2; the split is kept either way and the smoke gives the true peak.
+Accepted, network: C1 scores pole 61.6 and traffic light 66.8 on *training* frames, under U-Distill's dev scores (62.5,
+71.7). C1 predicts at 1/8, the ViT network at 1/4. Pretraining should not be expected to fix this.
+Not proven: a too small receptive field as the cause of the drop above 640. The context block has a global mean besides
+the pooling pyramid, so the network does see the whole frame, though coarsely.
+A 1/4 skip or a stronger context block is a new network: it needs its own T4 timing first. Room left on conv-s1 (PyTorch /
+TensorRT): 0.75 / 1.21 ms at 640, 0.11 / 0.72 ms at 896.

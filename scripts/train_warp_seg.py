@@ -95,7 +95,7 @@ def cmd_train(a) -> None:
     dev_set = CityscapesFine(a.cityscapes, split["dev"], cache_dir=cache)
     print(f"[train_warp_seg] {cfg.name}: {len(train_set)} train frames ({len(split['train'])} cities), "
           f"{len(dev_set)} dev frames ({', '.join(split['dev'])})", flush=True)
-    model = _model(cfg, a.dinov3_weights)
+    model = _model(cfg, a.dinov3_weights, pretrained=False if cfg.encoder_weights else None)
     if cfg.encoder_weights:
         w = torch.load(cfg.encoder_weights, map_location="cpu", weights_only=False)
         if w["encoder"] != cfg.encoder:

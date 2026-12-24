@@ -24,7 +24,7 @@ def cmd_pack(a) -> None:
     from warp_seg.pretrain import pack_images
 
     print(json.dumps(pack_images([Path(s) for s in a.sources], Path(a.out), a.short, a.quality, a.workers,
-                                 limit=a.limit), indent=1))
+                                 limit=a.limit, append=a.append), indent=1))
 
 
 def cmd_train(a) -> None:
@@ -38,7 +38,7 @@ def cmd_train(a) -> None:
                             out_indices=(-3, -2, -1))
     copier = CopyTeacher(enc.feature_info.channels()[1:], a.teacher, pretrained=not a.random_teacher)
     pretrain(enc, copier, Path(a.data), Path(a.run_dir), "cuda" if torch.cuda.is_available() else "cpu",
-             encoder_name=a.encoder, epochs=a.epochs, batch=a.batch, lr=a.lr, size=a.size, seed=a.seed,
+             encoder_name=a.encoder, epochs=a.epochs, batch=a.batch, accum=a.accum, lr=a.lr, size=a.size, seed=a.seed,
              warmup_epochs=a.warmup_epochs, workers=a.workers, keep_every=a.keep_every, max_steps=a.max_steps,
              config={"teacher": a.teacher, "init": "random" if a.random_init else ENCODERS[a.encoder],
                      "data": json.loads((Path(a.data) / "manifest.json").read_text())["per_source"]})
@@ -54,6 +54,7 @@ def main(argv=None) -> None:
     k.add_argument("--quality", type=int, default=90)
     k.add_argument("--workers", type=int, default=4)
     k.add_argument("--limit", type=int, default=None, help="first N images of each source (smoke test)")
+    k.add_argument("--append", action="store_true", help="add sources to a finished pack (dataset packed in parts)")
     k.set_defaults(fn=cmd_pack)
     t = sub.add_parser("train")
     t.add_argument("--data", required=True)
@@ -62,6 +63,7 @@ def main(argv=None) -> None:
     t.add_argument("--teacher", default="vit_base_patch16_dinov3.lvd1689m")
     t.add_argument("--epochs", type=int, default=50)
     t.add_argument("--batch", type=int, default=512)
+    t.add_argument("--accum", type=int, default=2, help="split each batch in this many parts to fit 24 GB")
     t.add_argument("--lr", type=float, default=1e-3)
     t.add_argument("--warmup-epochs", type=float, default=2.0)
     t.add_argument("--size", type=int, default=256)
