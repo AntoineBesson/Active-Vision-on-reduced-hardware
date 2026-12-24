@@ -2,7 +2,8 @@
 
 Used if Gate 2 fails (Antoine, 2026-12-24): C1 fits Cityscapes but generalises badly from its ImageNet weights.
 
-* ``pack_images``: any mix of folders, ``.zip`` and ``.tar`` files -> small JPEGs in a few large shards, once.
+* ``pack_images``: any mix of folders, ``.zip``, ``.tar`` and ``.parquet`` files (Hugging Face datasets: the image
+  column only) -> small JPEGs in a few large shards, once.
 * ``PackedImages``: random access to those shards, one random crop per image.
 * ``CopyTeacher``: the 1/16 and 1/32 features, through a 1x1 projection each (training only), must predict the
   teacher's patch features, standardised per channel (as CanViT), smooth L1. Standardising matters: a few DINOv3
@@ -34,7 +35,7 @@ from .data import photometric_jitter
 __all__ = ["iter_images", "pack_images", "PackedImages", "CopyTeacher", "pretrain", "encoder_state"]
 
 EXT = (".jpg", ".jpeg", ".png", ".webp")
-ARCHIVES = (".zip", ".tar", ".tar.gz", ".tgz")
+ARCHIVES = (".zip", ".tar", ".tar.gz", ".tgz", ".parquet")
 
 
 def iter_images(source: Path) -> Iterator[Tuple[str, bytes]]:
@@ -46,6 +47,8 @@ def iter_images(source: Path) -> Iterator[Tuple[str, bytes]]:
                 yield str(p.relative_to(source)), p.read_bytes()
             elif p.name.lower().endswith(ARCHIVES):
                 yield from iter_images(p)
+    elif source.suffix.lower() == ".parquet":
+        yield from _iter_parquet(source)
     elif source.suffix.lower() == ".zip":
         with zipfile.ZipFile(source) as z:
             for n in z.namelist():
@@ -55,7 +58,24 @@ def iter_images(source: Path) -> Iterator[Tuple[str, bytes]]:
         with tarfile.open(source) as t:
             yield from _iter_tar(t)
     else:
-        raise ValueError(f"{source}: not a folder, .zip or .tar")
+        raise ValueError(f"{source}: not a folder, .zip, .tar or .parquet")
+
+
+def _iter_parquet(source: Path) -> Iterator[Tuple[str, bytes]]:
+    """Hugging Face image datasets: one batch at a time, the image column only (a struct with ``bytes``)."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    pf = pq.ParquetFile(source)
+    cols = [f.name for f in pf.schema_arrow if pa.types.is_struct(f.type) and f.type.get_field_index("bytes") >= 0]
+    if not cols:
+        raise ValueError(f"{source}: no image column (a struct with 'bytes')")
+    k = 0
+    for batch in pf.iter_batches(batch_size=256, columns=cols[:1]):
+        for row in batch.column(0).to_pylist():
+            if row and row.get("bytes"):
+                yield row.get("path") or f"{source.name}/{k}", row["bytes"]
+            k += 1
 
 
 def _iter_tar(t: tarfile.TarFile) -> Iterator[Tuple[str, bytes]]:
