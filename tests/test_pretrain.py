@@ -91,6 +91,22 @@ def test_reads_compressed_tars(tmp_path):
     assert len(list(pt.iter_images(tmp_path / "c.tar.gz"))) == 3 and len(list(pt.iter_images(tmp_path))) == 6
 
 
+def test_reads_the_image_column_of_parquet_files(tmp_path):
+    pa = pytest.importorskip("pyarrow")
+    import pyarrow.parquet as pq
+
+    rows = [{"bytes": _jpeg(200 + i), "path": f"{i}.JPEG"} for i in range(5)] + [{"bytes": None, "path": "x"}]
+    pq.write_table(pa.table({"image": rows, "label": list(range(6))}), tmp_path / "train-0.parquet", row_group_size=2)
+    got = list(pt.iter_images(tmp_path / "train-0.parquet"))
+    assert [n for n, _ in got] == [f"{i}.JPEG" for i in range(5)] and got[3][1] == rows[3]["bytes"]
+    assert len(list(pt.iter_images(tmp_path))) == 5
+    m = pt.pack_images([tmp_path / "train-0.parquet"], tmp_path / "p", short=64, workers=0)
+    assert m["images"] == 5 and m["per_source"] == {"train-0.parquet": 5}
+    pq.write_table(pa.table({"label": [1]}), tmp_path / "bad.parquet")
+    with pytest.raises(ValueError, match="no image column"):
+        list(pt.iter_images(tmp_path / "bad.parquet"))
+
+
 def test_accumulation_runs_and_must_divide_the_batch(packed, tmp_path):
     with pytest.raises(ValueError, match="multiple of accum"):
         _go(packed[0], tmp_path / "bad", 1, accum=3)
