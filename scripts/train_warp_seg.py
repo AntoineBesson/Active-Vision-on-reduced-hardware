@@ -15,6 +15,7 @@ configs/cityscapes_train_dev_split.json.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -73,7 +74,9 @@ def cmd_train(a) -> None:
     cfg = TrainConfig(name=a.name, mode=a.mode, head=a.head, depth=a.depth, heights=_ints(a.heights),
                       stem_scale=a.stem_scale, eval_height=monitor_height(_ints(a.heights)),
                       encoder=a.encoder, dec_ch=a.dec_ch, lam_feat=a.lam_feat if a.feat_teacher else 0.0,
-                      feat_teacher=a.feat_teacher,
+                      feat_teacher=a.feat_teacher, encoder_weights=a.encoder_weights,
+                      encoder_sha256=hashlib.sha256(Path(a.encoder_weights).read_bytes()).hexdigest()
+                      if a.encoder_weights else "",
                       epochs=a.epochs, batch=a.batch, lr_backbone=a.lr_backbone, lr_head=a.lr_head,
                       layer_decay=a.layer_decay, weight_decay=a.weight_decay, warmup_epochs=a.warmup_epochs,
                       seed=a.seed, pretrained=not a.no_pretrained, eval_every=a.eval_every,
@@ -85,12 +88,19 @@ def cmd_train(a) -> None:
                       notes={"variant": a.variant} if a.variant else {})
     if cfg.encoder and (cfg.stem_scale != 1.0 or a.dinov3_weights):
         raise SystemExit("--encoder: no --stem-scale and no --dinov3-weights")
+    if a.encoder_weights and not cfg.encoder:
+        raise SystemExit("--encoder-weights needs --encoder")
     cache = Path(a.cache_dir) if a.cache_dir else None
     train_set = CityscapesFine(a.cityscapes, split["train"], cache_dir=cache, teacher_dir=a.teacher_cache)
     dev_set = CityscapesFine(a.cityscapes, split["dev"], cache_dir=cache)
     print(f"[train_warp_seg] {cfg.name}: {len(train_set)} train frames ({len(split['train'])} cities), "
           f"{len(dev_set)} dev frames ({', '.join(split['dev'])})", flush=True)
     model = _model(cfg, a.dinov3_weights)
+    if cfg.encoder_weights:
+        w = torch.load(cfg.encoder_weights, map_location="cpu", weights_only=False)
+        if w["encoder"] != cfg.encoder:
+            raise SystemExit(f"{cfg.encoder_weights} holds {w['encoder']}, not {cfg.encoder}")
+        model.encoder.load_state_dict(w["state_dict"])
     print(json.dumps(model.describe()), flush=True)
     feat = None
     if cfg.lam_feat > 0:
@@ -165,6 +175,7 @@ def main(argv=None) -> None:
     t.add_argument("--stem-scale", type=float, default=1.0,
                    help="Gate 0b HiResStemNet: detail stem + decoder at this multiple of the ViT height (e.g. 2)")
     t.add_argument("--encoder", default="", help="train ConvSegNet with this encoder (warp_seg.convseg.ENCODERS)")
+    t.add_argument("--encoder-weights", default="", help="encoder_eNNN.pt of scripts.pretrain_encoder")
     t.add_argument("--dec-ch", type=int, default=128, help="ConvSegNet decoder width (128 or 96)")
     t.add_argument("--feat-teacher", default="", help="ConvSegNet: also copy this DINOv3's features, "
                                                       "e.g. vit_base_patch16_dinov3.lvd1689m")

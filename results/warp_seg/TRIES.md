@@ -535,3 +535,17 @@ re-measured 72.51 at 896 is 7 points under the stop value. Bus, train and truck 
 @640 and U-Distill @512; without that part C1 would still read about 76.2, under 78.1. C1 fits the training frames
 (85.6), so a longer training or a stronger weight on the same images is not the obvious remedy; better pretraining or more varied images is.
 C2 (DINOv3 features) tests the pretraining side in part, but only on the same Cityscapes images.
+
+## Encoder pretraining, pre-registered before C2 is read, 2026-12-24
+Antoine, 2026-12-24: if C2 is bad, pretrain our own encoder directly instead of after Cityscapes. "Bad" = C2 under both
+stop values (78.1 at 640, 79.7 at 896). Nothing below is queued.
+* P1: RepVGG-A1 from its ImageNet weights copies frozen DINOv3 ViT-B/16 patch features (1/16 and 1/32 maps, 1x1
+  projections, targets standardised per channel, smooth L1), no labels, crops 256, batch 512, AdamW 1e-3, 50 epochs, seed 0.
+  Images: ImageNet-1k train + COCO train2017 (~1.4 M), the mix and length EdgeCrafter used (arXiv 2603.18739).
+  A 600-step smoke first: images/s, data waiting and memory decide whether 50 epochs fit; only the length may change.
+* Early check: the epoch-10 weights are fine-tuned with the better recipe of C1 / C2. Gain under 2 points at 640 over that
+  run: stop P1. Final: epoch-50 weights, same recipe, read against the unchanged Gate 2 values at 640 and 896.
+* Expectation: P1 needs +5.8 over C1 just to reach the stop value at 640 and +7.1 to win. Published gains from better
+  pretraining of a small conv net are smaller (DreamTeacher, ResNet-50 on ADE20K: +1.6), so a win from P1 alone is unlikely.
+* C1's level is ordinary for its size: PSPNet-ResNet-18 from ImageNet weights is reported at 73.4 val with a short and
+  76.3 with a long training, and 77.8 / 79.0 when copying a segmentation teacher's features (arXiv 2604.25530).

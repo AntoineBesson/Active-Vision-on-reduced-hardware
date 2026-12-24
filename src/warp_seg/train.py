@@ -87,6 +87,8 @@ class TrainConfig:
     # Convolutional network (plan 2026-12-22): encoder set = ConvSegNet; its encoder trains at lr_backbone
     encoder: str = ""
     dec_ch: int = 128
+    encoder_weights: str = ""  # file of scripts.pretrain_encoder replacing the ImageNet weights, and its sha256
+    encoder_sha256: str = ""
     # + lam_feat * (1 - cosine) between its features and a frozen DINOv3's (timm name); 0 = off
     lam_feat: float = 0.0
     feat_teacher: str = ""

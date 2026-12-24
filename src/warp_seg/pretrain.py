@@ -1,0 +1,344 @@
+"""Pretrain a convolutional encoder by copying a frozen DINOv3 on general, unlabelled images.
+
+Used if Gate 2 fails (Antoine, 2026-12-24): C1 fits Cityscapes but generalises badly from its ImageNet weights.
+
+* ``pack_images``: any mix of folders, ``.zip`` and ``.tar`` files -> small JPEGs in a few large shards, once.
+* ``PackedImages``: random access to those shards, one random crop per image.
+* ``CopyTeacher``: the 1/16 and 1/32 features, through a 1x1 projection each (training only), must predict the
+  teacher's patch features, standardised per channel (as CanViT), smooth L1. Standardising matters: a few DINOv3
+  channels are much larger than the others and would otherwise dominate both a cosine and a squared error.
+* ``pretrain``: one GPU, resumable per epoch, writes ``encoder_eNNN.pt`` for ``train_warp_seg --encoder-weights``.
+
+No label is read at any point.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import math
+import os
+import tarfile
+import time
+import zipfile
+from pathlib import Path
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
+
+import numpy as np
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+from .data import photometric_jitter
+
+__all__ = ["iter_images", "pack_images", "PackedImages", "CopyTeacher", "pretrain", "encoder_state"]
+
+EXT = (".jpg", ".jpeg", ".png", ".webp")
+
+
+def iter_images(source: Path) -> Iterator[Tuple[str, bytes]]:
+    """(name, encoded bytes) of every image in a folder (recursive), ``.zip`` or ``.tar``; tars may be nested."""
+    source = Path(source)
+    if source.is_dir():
+        for p in sorted(source.rglob("*")):
+            if p.suffix.lower() in EXT:
+                yield str(p.relative_to(source)), p.read_bytes()
+            elif p.suffix.lower() in (".tar", ".zip"):
+                yield from iter_images(p)
+    elif source.suffix.lower() == ".zip":
+        with zipfile.ZipFile(source) as z:
+            for n in z.namelist():
+                if n.lower().endswith(EXT):
+                    yield n, z.read(n)
+    elif source.suffix.lower() == ".tar":
+        with tarfile.open(source) as t:
+            yield from _iter_tar(t)
+    else:
+        raise ValueError(f"{source}: not a folder, .zip or .tar")
+
+
+def _iter_tar(t: tarfile.TarFile) -> Iterator[Tuple[str, bytes]]:
+    for m in t:
+        if not m.isfile():
+            continue
+        if m.name.lower().endswith(EXT):
+            yield m.name, t.extractfile(m).read()
+        elif m.name.lower().endswith(".tar"):  # ILSVRC2012_img_train.tar: one tar per class
+            with tarfile.open(fileobj=t.extractfile(m)) as inner:
+                yield from _iter_tar(inner)
+
+
+def _shrink(raw: bytes, short: int, quality: int) -> Optional[bytes]:
+    from PIL import Image
+
+    try:
+        im = Image.open(io.BytesIO(raw))
+        im.draft("RGB", (short, short))  # JPEG: decode at a reduced size that stays above `short`
+        im = im.convert("RGB")
+    except Exception:  # truncated or unreadable file: counted by the caller
+        return None
+    w, h = im.size
+    if min(w, h) < 64 or max(w, h) > 8 * min(w, h):
+        return None
+    if min(w, h) > short:
+        s = short / min(w, h)
+        im = im.resize((max(short, round(w * s)), max(short, round(h * s))), Image.BICUBIC)
+    out = io.BytesIO()
+    im.save(out, "JPEG", quality=quality)
+    return out.getvalue()
+
+
+def _shrink_job(args):
+    return _shrink(*args)
+
+
+def pack_images(sources: Sequence[Path], out: Path, short: int = 288, quality: int = 90, workers: int = 4,
+                shard_mb: int = 2048, limit: Optional[int] = None) -> Dict[str, Any]:
+    """Write ``shard_NNN.bin`` + ``index.npy`` (shard, offset, length) + ``manifest.json`` into ``out``."""
+    import itertools
+    import multiprocessing as mp
+
+    out = Path(out)
+    if (out / "manifest.json").exists():
+        raise FileExistsError(f"{out} is already packed")
+    out.mkdir(parents=True, exist_ok=True)
+    index: List[Tuple[int, int, int]] = []
+    counts, skipped, shard, offset = {}, 0, 0, 0
+    f = open(out / "shard_000.bin", "wb")
+    pool = mp.get_context("spawn").Pool(workers) if workers > 0 else None
+    try:
+        for src in sources:
+            before = len(index)
+            raws = ((raw, short, quality) for _n, raw in itertools.islice(iter_images(Path(src)), limit))
+            while True:  # bounded chunks: a pool would otherwise read a whole archive into memory
+                chunk = list(itertools.islice(raws, 2048))
+                if not chunk:
+                    break
+                for data in (pool.imap(_shrink_job, chunk, 32) if pool else map(_shrink_job, chunk)):
+                    if data is None:
+                        skipped += 1
+                        continue
+                    if offset + len(data) > shard_mb << 20 and offset:
+                        f.close()
+                        shard, offset = shard + 1, 0
+                        f = open(out / f"shard_{shard:03d}.bin", "wb")
+                    f.write(data)
+                    index.append((shard, offset, len(data)))
+                    offset += len(data)
+            counts[Path(src).name] = len(index) - before
+            print(f"[pack] {src}: {counts[Path(src).name]} images", flush=True)
+    finally:
+        f.close()
+        if pool:
+            pool.terminate()
+    np.save(out / "index.npy", np.array(index, dtype=np.int64).reshape(-1, 3))
+    m = {"images": len(index), "skipped": skipped, "per_source": counts, "short": short, "quality": quality,
+         "gigabytes": round(sum(i[2] for i in index) / 1e9, 2)}
+    (out / "manifest.json").write_text(json.dumps(m, indent=1))
+    return m
+
+
+class PackedImages(torch.utils.data.Dataset):
+    """(3, size, size) uint8 random crops (area ``scale``, aspect 3/4 to 4/3, flip). ``train=False``: centre crop."""
+
+    def __init__(self, root: Path, size: int = 256, scale: Tuple[float, float] = (0.35, 1.0), train: bool = True,
+                 indices: Optional[np.ndarray] = None):
+        self.root, self.size, self.scale, self.train = Path(root), int(size), scale, train
+        self.index = np.load(self.root / "index.npy")
+        self.indices = np.arange(len(self.index)) if indices is None else np.asarray(indices)
+        self._files: Dict[int, int] = {}
+        self._pid = None
+
+    def __len__(self) -> int:
+        return len(self.indices)
+
+    def _read(self, i: int) -> bytes:
+        if self._pid != os.getpid():  # one set of file descriptors per worker
+            self._files, self._pid = {}, os.getpid()
+        shard, off, n = (int(v) for v in self.index[i])
+        if shard not in self._files:
+            self._files[shard] = os.open(self.root / f"shard_{shard:03d}.bin", os.O_RDONLY)
+        return os.pread(self._files[shard], n, off)
+
+    def __getitem__(self, k: int) -> torch.Tensor:
+        from PIL import Image
+
+        im = Image.open(io.BytesIO(self._read(int(self.indices[k])))).convert("RGB")
+        w, h = im.size
+        s = min(w, h)
+        box = ((w - s) // 2, (h - s) // 2, (w + s) // 2, (h + s) // 2)
+        flip = False
+        if self.train:
+            u = torch.rand(5).tolist()  # torch's generator: seeded differently in every worker and epoch
+            area = w * h * (self.scale[0] + u[0] * (self.scale[1] - self.scale[0]))
+            r = math.exp((2 * u[1] - 1) * math.log(4 / 3))
+            cw, ch = min(w, round(math.sqrt(area * r))), min(h, round(math.sqrt(area / r)))
+            x, y = int(u[2] * (w - cw + 1)), int(u[3] * (h - ch + 1))
+            box, flip = (x, y, x + cw, y + ch), u[4] < 0.5
+        im = im.resize((self.size, self.size), Image.BILINEAR, box=box)
+        a = np.asarray(im)
+        return torch.from_numpy((a[:, ::-1] if flip else a).copy()).permute(2, 0, 1)
+
+
+class CopyTeacher(nn.Module):
+    def __init__(self, channels: Sequence[int], teacher: str = "vit_base_patch16_dinov3.lvd1689m",
+                 pretrained: bool = True, **teacher_kw: Any):
+        super().__init__()
+        import timm
+
+        net = timm.create_model(teacher, pretrained=pretrained, num_classes=0, dynamic_img_size=True, **teacher_kw)
+        self._teacher = [net.eval().requires_grad_(False)]  # in a list: neither trained, saved nor set to train()
+        self.proj = nn.ModuleList(nn.Conv2d(c, net.embed_dim, 1) for c in channels)
+        # running mean and variance of each teacher channel; frozen by freeze_stats()
+        self.norm = nn.BatchNorm2d(net.embed_dim, affine=False, momentum=None)
+
+    def _apply(self, fn, *a, **k):
+        self._teacher[0]._apply(fn)
+        return super()._apply(fn, *a, **k)
+
+    @torch.no_grad()
+    def features(self, x: torch.Tensor) -> torch.Tensor:
+        """(B, D, h/16, w/16) raw patch features of a normalised image."""
+        net = self._teacher[0]
+        tok = net.forward_features(x)[:, net.num_prefix_tokens:]
+        return tok.transpose(1, 2).reshape(len(x), -1, x.shape[-2] // 16, x.shape[-1] // 16)
+
+    @torch.no_grad()
+    def measure(self, x: torch.Tensor) -> None:
+        self.norm.train()
+        self.norm(self.features(x).float())
+        self.norm.eval()
+
+    def forward(self, x: torch.Tensor, feats: Sequence[torch.Tensor]) -> Tuple[torch.Tensor, torch.Tensor]:
+        """(loss, mean cosine similarity to the standardised target)."""
+        self.norm.eval()
+        t = self.norm(self.features(x).float())
+        loss, cos = 0.0, 0.0
+        for proj, f in zip(self.proj, feats, strict=True):
+            want = t if t.shape[-2:] == f.shape[-2:] else F.adaptive_avg_pool2d(t, f.shape[-2:])
+            got = proj(f).float()
+            loss = loss + F.smooth_l1_loss(got, want)
+            cos = cos + F.cosine_similarity(got.detach(), want, dim=1).mean()
+        return loss / len(self.proj), cos / len(self.proj)
+
+
+def encoder_state(encoder: nn.Module) -> Dict[str, torch.Tensor]:
+    return {k: v.detach().cpu().clone() for k, v in encoder.state_dict().items()}
+
+
+def _save(obj: Any, path: Path) -> None:
+    tmp = path.with_suffix(".tmp")
+    torch.save(obj, tmp)
+    os.replace(tmp, path)
+
+
+def pretrain(encoder: nn.Module, copier: CopyTeacher, data: Path, run_dir: Path, device: str, *, encoder_name: str,
+             epochs: int = 50, batch: int = 512, lr: float = 1e-3, weight_decay: float = 0.02, warmup_epochs: float = 2,
+             size: int = 256, jitter: float = 0.3, seed: int = 0, workers: int = 4, keep_every: int = 10,
+             holdout: int = 2048, max_steps: Optional[int] = None, config: Optional[dict] = None) -> Dict[str, Any]:
+    """``encoder(x)`` returns the 1/8, 1/16 and 1/32 maps (timm ``features_only``); the last two copy the teacher.
+
+    Every epoch: one ``log.jsonl`` line (loss, held-out cosine, images/s, share of time waiting for data)."""
+    run_dir = Path(run_dir)
+    run_dir.mkdir(parents=True, exist_ok=True)
+    torch.manual_seed(seed)
+    n = len(np.load(Path(data) / "index.npy"))
+    order = np.random.default_rng(seed).permutation(n)
+    holdout = min(holdout, n // 10)
+    held, kept = order[:holdout], order[holdout:]
+    if len(kept) < batch or not holdout:
+        raise ValueError(f"{n} images are too few for batch {batch} and a held-out part")
+    train = PackedImages(data, size, indices=kept)
+    val = PackedImages(data, size, train=False, indices=held)
+    cuda = device.startswith("cuda")
+    amp = dict(device_type="cuda", dtype=torch.bfloat16, enabled=cuda and torch.cuda.is_bf16_supported())
+    encoder.to(device, memory_format=torch.channels_last)
+    copier.to(device)
+    mean = torch.tensor((0.485, 0.456, 0.406), device=device).view(1, 3, 1, 1)
+    std = torch.tensor((0.229, 0.224, 0.225), device=device).view(1, 3, 1, 1)
+    params = [*encoder.parameters(), *copier.parameters()]
+    opt = torch.optim.AdamW([{"params": [p for p in params if p.ndim > 1], "weight_decay": weight_decay},
+                             {"params": [p for p in params if p.ndim <= 1], "weight_decay": 0.0}], lr=lr)
+    per_epoch = len(kept) // batch
+    total, warm = epochs * per_epoch, max(1, int(warmup_epochs * per_epoch))
+
+    def lr_at(step: int) -> float:
+        return lr * (step + 1) / warm if step < warm else \
+            lr * 0.5 * (1 + math.cos(math.pi * (step - warm) / max(1, total - warm)))
+
+    cfg = {"encoder": encoder_name, "epochs": epochs, "batch": batch, "lr": lr, "size": size, "seed": seed,
+           "weight_decay": weight_decay, "warmup_epochs": warmup_epochs, "jitter": jitter, "images": len(kept),
+           **(config or {})}
+    ckpt, start, step = run_dir / "last.pt", 0, 0
+    if ckpt.exists():
+        c = torch.load(ckpt, map_location="cpu", weights_only=False)
+        if c["config"] != cfg:
+            raise ValueError(f"{ckpt} was made with other settings: {c['config']}")
+        encoder.load_state_dict(c["encoder"])
+        copier.load_state_dict(c["copier"])
+        opt.load_state_dict(c["opt"])
+        start, step = c["epoch"], c["step"]
+        print(f"[pretrain] resuming after epoch {start}", flush=True)
+
+    def loader(ds, shuffle, bs, gen=None):
+        return torch.utils.data.DataLoader(ds, bs, shuffle=shuffle, drop_last=shuffle, num_workers=workers,
+                                           pin_memory=cuda, generator=gen, prefetch_factor=4 if workers else None)
+
+    def prepare(x, gen=None):
+        x = x.to(device, non_blocking=True).float().div_(255)
+        if gen is not None:
+            x = photometric_jitter(x, jitter, gen)
+        return ((x - mean) / std).contiguous(memory_format=torch.channels_last)
+
+    if start == 0:  # teacher statistics on the held-out images, once
+        with torch.autocast(**amp):
+            for x in loader(val, False, min(batch, 256)):
+                copier.measure(prepare(x))
+    row: Dict[str, Any] = {}
+    for epoch in range(start, epochs):
+        encoder.train()
+        gen = torch.Generator().manual_seed(seed * 100003 + epoch)
+        t0, waited, seen, tot = time.time(), 0.0, 0, torch.zeros((), device=device)
+        t_wait = time.time()
+        for x in loader(train, True, batch, gen):
+            waited += time.time() - t_wait
+            for g in opt.param_groups:
+                g["lr"] = lr_at(step)
+            x = prepare(x, gen)
+            with torch.autocast(**amp):
+                loss, _ = copier(x, encoder(x)[-2:])
+            opt.zero_grad(set_to_none=True)
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(params, 1.0, error_if_nonfinite=True)
+            opt.step()
+            tot += loss.detach()
+            seen, step = seen + 1, step + 1
+            if seen % 500 == 0:
+                print(f"[pretrain] epoch {epoch + 1} step {seen}/{per_epoch} loss {tot.item() / seen:.4f} "
+                      f"{seen * batch / (time.time() - t0):.0f} images/s", flush=True)
+            if max_steps and step >= max_steps:
+                break
+            t_wait = time.time()
+        train_loss = tot.item() / seen  # waits for the GPU, so the clock below is honest
+        spent = time.time() - t0
+        encoder.eval()
+        cos, batches = 0.0, 0
+        with torch.no_grad(), torch.autocast(**amp):
+            for x in loader(val, False, min(batch, 256)):
+                x = prepare(x)
+                cos, batches = cos + copier(x, encoder(x)[-2:])[1].item(), batches + 1
+        row = {"epoch": epoch + 1, "loss": train_loss, "heldout_cosine": cos / batches, "seconds": spent,
+               "images_per_s": seen * batch / spent, "data_wait": waited / spent, "lr": opt.param_groups[0]["lr"],
+               "peak_gib": torch.cuda.max_memory_allocated() / 2 ** 30 if cuda else 0.0}
+        with open(run_dir / "log.jsonl", "a") as f:
+            f.write(json.dumps(row) + "\n")
+        print("[pretrain] " + json.dumps(row), flush=True)
+        stop = bool(max_steps and step >= max_steps)
+        if (epoch + 1) % keep_every == 0 or epoch + 1 == epochs or stop:
+            _save({"encoder": encoder_name, "state_dict": encoder_state(encoder), "epoch": epoch + 1, "config": cfg},
+                  run_dir / f"encoder_e{epoch + 1:03d}.pt")
+        if stop:
+            break
+        _save({"encoder": encoder.state_dict(), "copier": copier.state_dict(), "opt": opt.state_dict(),
+               "epoch": epoch + 1, "step": step, "config": cfg}, ckpt)
+    return row

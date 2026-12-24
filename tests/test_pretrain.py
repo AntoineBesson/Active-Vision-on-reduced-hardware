@@ -1,0 +1,136 @@
+"""Encoder pretraining: packing, crops, teacher copy, resume, hand-over to train_warp_seg. CPU, random weights."""
+
+import io
+import json
+import tarfile
+import zipfile
+
+import numpy as np
+import pytest
+
+torch = pytest.importorskip("torch")
+timm = pytest.importorskip("timm")
+Image = pytest.importorskip("PIL.Image")
+
+from warp_seg import pretrain as pt  # noqa: E402
+
+TEACHER = "vit_base_patch16_dinov3"
+SMALL = dict(depth=1, embed_dim=48, num_heads=3)
+
+
+def _jpeg(seed, wh=(400, 320)):
+    rng = np.random.default_rng(seed)
+    im = Image.fromarray(rng.integers(0, 255, (5, 6, 3), dtype=np.uint8)).resize(wh, Image.BICUBIC)
+    f = io.BytesIO()
+    im.save(f, "JPEG")
+    return f.getvalue()
+
+
+@pytest.fixture()
+def packed(tmp_path):
+    with zipfile.ZipFile(tmp_path / "a.zip", "w") as z:
+        for i in range(12):
+            z.writestr(f"train/{i}.jpg", _jpeg(i))
+        z.writestr("train/broken.jpg", b"not an image")
+        z.writestr("readme.txt", "x")
+    inner = io.BytesIO()
+    with tarfile.open(fileobj=inner, mode="w") as t:
+        for i in range(10):
+            info, raw = tarfile.TarInfo(f"n01_{i}.JPEG"), _jpeg(100 + i, (200, 250))
+            info.size = len(raw)
+            t.addfile(info, io.BytesIO(raw))
+    with tarfile.open(tmp_path / "b.tar", "w") as t:
+        info = tarfile.TarInfo("n01.tar")
+        info.size = len(inner.getvalue())
+        t.addfile(info, io.BytesIO(inner.getvalue()))
+    m = pt.pack_images([tmp_path / "a.zip", tmp_path / "b.tar"], tmp_path / "packed", short=128, workers=0, shard_mb=0)
+    return tmp_path / "packed", m
+
+
+def test_pack_reads_zip_and_nested_tar_and_counts_bad_files(packed):
+    root, m = packed
+    assert m["images"] == 22 and m["skipped"] == 1 and m["per_source"] == {"a.zip": 12, "b.tar": 10}
+    assert len(list(root.glob("shard_*.bin"))) == 22  # shard_mb=0: a new shard per image
+    ds = pt.PackedImages(root, 64, train=False)
+    im = Image.open(io.BytesIO(ds._read(0)))
+    assert im.size == (160, 128) and ds[21].shape == (3, 64, 64) and ds[0].dtype == torch.uint8
+
+
+def test_crops_vary_but_show_the_right_image(packed):
+    ds = pt.PackedImages(packed[0], 64)
+    centre = pt.PackedImages(packed[0], 64, train=False)
+    torch.manual_seed(0)
+    a, b = ds[3], ds[3]
+    assert not torch.equal(a, b)
+    near = [(a.float().mean((1, 2)) - centre[i].float().mean((1, 2))).abs().sum() for i in range(12)]
+    assert int(torch.stack(near).argmin()) == 3
+
+
+def test_target_is_standardised_and_teacher_is_frozen():
+    c = pt.CopyTeacher((8, 16), TEACHER, pretrained=False, **SMALL)
+    x = torch.randn(6, 3, 64, 64)
+    c.measure(x)
+    t = c.norm(c.features(x))
+    assert t.mean((0, 2, 3)).abs().max() < 1e-3 and (t.var((0, 2, 3), unbiased=False) - 1).abs().max() < 0.05
+    feats = [torch.randn(6, 8, 4, 4, requires_grad=True), torch.randn(6, 16, 2, 2, requires_grad=True)]
+    before = c.norm.running_mean.clone()
+    c.train()
+    c(x, feats)[0].backward()
+    assert all(f.grad.abs().sum() > 0 for f in feats) and torch.equal(before, c.norm.running_mean)
+    assert not any("teacher" in k for k in c.state_dict()) and len(list(c.parameters())) == 4
+    assert all(p.grad is None for p in c._teacher[0].parameters())
+
+
+def _go(root, run, epochs, **kw):
+    torch.manual_seed(0)
+    enc = timm.create_model("resnet18d", features_only=True, out_indices=(-3, -2, -1))
+    cop = pt.CopyTeacher(enc.feature_info.channels()[1:], TEACHER, pretrained=False, **SMALL)
+    # a real teacher is the same on every start; here it is random, so fix it
+    torch.manual_seed(1)
+    for p in cop._teacher[0].parameters():
+        torch.nn.init.normal_(p, std=0.05)
+    return enc, pt.pretrain(enc, cop, root, run, "cpu", encoder_name="resnet18d", epochs=epochs, batch=4, size=64,
+                            workers=0, keep_every=1, **kw)
+
+
+def test_learns_resumes_and_feeds_the_segmentation_network(packed, tmp_path):
+    from scripts import train_warp_seg as tws
+    from tests.test_warp_seg_train import _fake_cityscapes
+
+    root, run = packed[0], tmp_path / "run"
+    real, calls = pt._save, []
+
+    def stop_after_two(obj, path):
+        real(obj, path)
+        if path.name == "last.pt":
+            calls.append(obj["epoch"])
+            if calls == [1, 2]:
+                raise KeyboardInterrupt  # the time limit
+
+    pt._save = stop_after_two
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            _go(root, run, 4)
+        enc, _ = _go(root, run, 4)
+    finally:
+        pt._save = real
+    log = [json.loads(line) for line in (run / "log.jsonl").read_text().splitlines()]
+    assert [r["epoch"] for r in log] == [1, 2, 3, 4] and log[-1]["loss"] < log[0]["loss"]
+    with pytest.raises(ValueError, match="other settings"):
+        _go(root, run, 4, lr=5e-4)
+
+    w = run / "encoder_e004.pt"
+    cs, split, out = tmp_path / "cs", tmp_path / "split.json", tmp_path / "seg"
+    _fake_cityscapes(cs, ["aachen", "zurich"])
+    split.write_text(json.dumps({"train": ["aachen"], "dev": ["zurich"]}))
+    args = ["train", "--name", "c", "--encoder", "resnet18d", "--dec-ch", "32", "--heights", "64", "--batch", "2",
+            "--frame-hw", "64,128", "--no-pretrained", "--cityscapes", str(cs), "--split", str(split), "--run-dir",
+            str(out), "--workers", "0", "--eval-every", "0", "--epochs", "1", "--lr-backbone", "0",
+            "--encoder-weights", str(w)]
+    tws.main(args)
+    got = torch.load(out / "weights.pt", weights_only=False)
+    assert torch.equal(got["state_dict"]["encoder.conv1.0.weight"], enc.state_dict()["conv1.0.weight"])
+    assert len(got["config"]["encoder_sha256"]) == 64
+    bad = [a if a != "resnet18d" else "repvgg_a0" for a in args]
+    with pytest.raises(SystemExit, match="holds resnet18d"):
+        tws.main(bad)
