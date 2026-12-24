@@ -422,3 +422,22 @@ nodemm05 (3090), peak 10.7 GiB allocated / 12.27 reserved. Dev mIoU (408 frames)
 Reading: about 8 points under U-Distill at 512 and 768, and it peaks at 640. Far below the Gate 2 bars (point A: 640 at
 <= 11.3 / 7.75 ms, accuracy of YOLO26s at 0.75, 79.4 val). On conv-s1 timings U repvgg_a1 128 @640 is 10.55 / 6.54 ms,
 so the speed is there but not the accuracy. C2 (C1 + ViT-B/16 feature teacher) running since 2026-12-24 08:11 CET.
+
+## C1 diagnosis, 2026-12-24 (ws_diag 1182191, P100 node20, 8 min, clone ~/avrh-ws19 at e12h1n cc9bf20)
+Inference only, 200 + 200 training frames, FP32 on the P100 (bf16 off; the 3090 dev_eval.json was bf16).
+| run | height | dev | dev_eval.json | dev_rebn | train |
+|---|---|---|---|---|---|
+| C1 | 640 | 72.27 | 72.31 | 71.92 | 85.64 |
+| C1 | 896 | 71.71 | 71.94 (diff 0.23, over the 0.1 check; FP32 vs bf16 is the likely cause) | 72.51 | 87.45 |
+| U-Distill | 512 | 79.53 | 79.53 | 79.48 | 88.34 |
+Mean losses, epochs 1-10 / middle 10 / last 10: C1 seg 0.356 / 0.103 / 0.083, kd 1.139 / 0.168 / 0.122;
+U-Distill seg 0.240 / 0.073 / 0.067, kd 0.827 / 0.102 / 0.086.
+C1 per-class IoU at 640, dev / train (U-Distill dev at 512): road 97.7/98.9 (98.0), sidewalk 86.0/91.8 (88.1),
+building 92.6/94.3 (93.9), wall 57.4/83.3 (64.4), fence 66.2/82.3 (72.1), pole 55.8/61.6 (62.5), traffic light
+67.6/66.8 (71.7), traffic sign 75.1/79.2 (79.6), vegetation 92.2/93.2 (93.4), terrain 61.1/84.0 (68.5), sky 95.1/95.4
+(95.7), person 80.4/86.1 (83.0), rider 61.3/71.5 (66.0), car 95.0/96.0 (95.7), truck 41.8/89.4 (51.9), bus 50.4/93.8
+(89.2), train 68.0/96.5 (92.8), motorcycle 59.5/83.3 (70.8), bicycle 70.1/79.4 (74.1).
+Reading against the pre-registered rule: re-measured BatchNorm changes -0.35 / +0.80, under 2 points, so no BatchNorm
+fault. Train is far above dev (13.4 / 15.7 points against 8.8 for U-Distill), so C1 generalises badly from its
+ImageNet weights rather than underfitting. The gap sits in the rare large classes: bus 93.8 train vs 50.4 dev (U-Distill
+89.2), train 96.5 vs 68.0 (92.8), truck 89.4 vs 41.8, plus wall and terrain.
