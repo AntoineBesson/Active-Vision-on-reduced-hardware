@@ -40,6 +40,7 @@ def cmd_train(a) -> None:
     pretrain(enc, copier, Path(a.data), Path(a.run_dir), "cuda" if torch.cuda.is_available() else "cpu",
              encoder_name=a.encoder, epochs=a.epochs, batch=a.batch, lr=a.lr, size=a.size, seed=a.seed,
              warmup_epochs=a.warmup_epochs, workers=a.workers, keep_every=a.keep_every, max_steps=a.max_steps,
+             accum=a.accum,
              config={"teacher": a.teacher, "init": "random" if a.random_init else ENCODERS[a.encoder],
                      "data": json.loads((Path(a.data) / "manifest.json").read_text())["per_source"]})
 
@@ -62,6 +63,8 @@ def main(argv=None) -> None:
     t.add_argument("--teacher", default="vit_base_patch16_dinov3.lvd1689m")
     t.add_argument("--epochs", type=int, default=50)
     t.add_argument("--batch", type=int, default=512)
+    t.add_argument("--accum", type=int, default=2,
+                   help="micro-batches per batch, gradients summed (512 in one pass may not fit a 24 GB 3090)")
     t.add_argument("--lr", type=float, default=1e-3)
     t.add_argument("--warmup-epochs", type=float, default=2.0)
     t.add_argument("--size", type=int, default=256)

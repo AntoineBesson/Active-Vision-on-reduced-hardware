@@ -34,6 +34,7 @@ from .data import photometric_jitter
 __all__ = ["iter_images", "pack_images", "PackedImages", "CopyTeacher", "pretrain", "encoder_state"]
 
 EXT = (".jpg", ".jpeg", ".png", ".webp")
+TARS = (".tar", ".tar.gz", ".tgz")  # tarfile.open detects the compression itself
 
 
 def iter_images(source: Path) -> Iterator[Tuple[str, bytes]]:
@@ -43,28 +44,31 @@ def iter_images(source: Path) -> Iterator[Tuple[str, bytes]]:
         for p in sorted(source.rglob("*")):
             if p.suffix.lower() in EXT:
                 yield str(p.relative_to(source)), p.read_bytes()
-            elif p.suffix.lower() in (".tar", ".zip"):
+            elif p.name.lower().endswith((*TARS, ".zip")):
                 yield from iter_images(p)
     elif source.suffix.lower() == ".zip":
         with zipfile.ZipFile(source) as z:
             for n in z.namelist():
                 if n.lower().endswith(EXT):
                     yield n, z.read(n)
-    elif source.suffix.lower() == ".tar":
+    elif source.name.lower().endswith(TARS):
         with tarfile.open(source) as t:
             yield from _iter_tar(t)
     else:
-        raise ValueError(f"{source}: not a folder, .zip or .tar")
+        raise ValueError(f"{source}: not a folder, .zip, .tar, .tar.gz or .tgz")
 
 
 def _iter_tar(t: tarfile.TarFile) -> Iterator[Tuple[str, bytes]]:
     for m in t:
         if not m.isfile():
             continue
+        ef = t.extractfile(m)
+        if ef is None:  # an odd member must not stop a pack of several hours
+            continue
         if m.name.lower().endswith(EXT):
-            yield m.name, t.extractfile(m).read()
-        elif m.name.lower().endswith(".tar"):  # ILSVRC2012_img_train.tar: one tar per class
-            with tarfile.open(fileobj=t.extractfile(m)) as inner:
+            yield m.name, ef.read()
+        elif m.name.lower().endswith(TARS):  # ILSVRC2012_img_train.tar: one tar per class
+            with tarfile.open(fileobj=ef) as inner:
                 yield from _iter_tar(inner)
 
 
@@ -209,8 +213,9 @@ class CopyTeacher(nn.Module):
         self.norm(self.features(x).float())
         self.norm.eval()
 
-    def forward(self, x: torch.Tensor, feats: Sequence[torch.Tensor]) -> Tuple[torch.Tensor, torch.Tensor]:
-        """(loss, mean cosine similarity to the standardised target)."""
+    def forward(self, x: torch.Tensor, feats: Sequence[torch.Tensor],
+                with_cosine: bool = True) -> Tuple[torch.Tensor, torch.Tensor]:
+        """(loss, mean cosine similarity to the standardised target; 0 if not ``with_cosine``)."""
         self.norm.eval()
         t = self.norm(self.features(x).float())
         loss, cos = 0.0, 0.0
@@ -218,7 +223,8 @@ class CopyTeacher(nn.Module):
             want = t if t.shape[-2:] == f.shape[-2:] else F.adaptive_avg_pool2d(t, f.shape[-2:])
             got = proj(f).float()
             loss = loss + F.smooth_l1_loss(got, want)
-            cos = cos + F.cosine_similarity(got.detach(), want, dim=1).mean()
+            if with_cosine:  # training steps skip it: a full-size temporary for a number nobody reads
+                cos = cos + F.cosine_similarity(got.detach(), want, dim=1).mean()
         return loss / len(self.proj), cos / len(self.proj)
 
 
@@ -235,8 +241,12 @@ def _save(obj: Any, path: Path) -> None:
 def pretrain(encoder: nn.Module, copier: CopyTeacher, data: Path, run_dir: Path, device: str, *, encoder_name: str,
              epochs: int = 50, batch: int = 512, lr: float = 1e-3, weight_decay: float = 0.02, warmup_epochs: float = 2,
              size: int = 256, jitter: float = 0.3, seed: int = 0, workers: int = 4, keep_every: int = 10,
-             holdout: int = 2048, max_steps: Optional[int] = None, config: Optional[dict] = None) -> Dict[str, Any]:
+             holdout: int = 2048, max_steps: Optional[int] = None, config: Optional[dict] = None,
+             accum: int = 1) -> Dict[str, Any]:
     """``encoder(x)`` returns the 1/8, 1/16 and 1/32 maps (timm ``features_only``); the last two copy the teacher.
+
+    ``accum``: each batch goes through in that many equal micro-batches, gradients summed (same step, less memory;
+    BatchNorm then sees ``batch // accum`` images at a time).
 
     Every epoch: one ``log.jsonl`` line (loss, held-out cosine, images/s, share of time waiting for data)."""
     run_dir = Path(run_dir)
@@ -246,12 +256,15 @@ def pretrain(encoder: nn.Module, copier: CopyTeacher, data: Path, run_dir: Path,
     order = np.random.default_rng(seed).permutation(n)
     holdout = min(holdout, n // 10)
     held, kept = order[:holdout], order[holdout:]
+    if accum < 1 or batch % accum:
+        raise ValueError(f"batch {batch} is not a multiple of accum {accum}")
     if len(kept) < batch or not holdout:
         raise ValueError(f"{n} images are too few for batch {batch} and a held-out part")
     train = PackedImages(data, size, indices=kept)
     val = PackedImages(data, size, train=False, indices=held)
     cuda = device.startswith("cuda")
-    amp = dict(device_type="cuda", dtype=torch.bfloat16, enabled=cuda and torch.cuda.is_bf16_supported())
+    amp = dict(device_type="cuda", dtype=torch.bfloat16,  # not on a P100: there bf16 is emulated, slowly
+               enabled=cuda and torch.cuda.is_bf16_supported(including_emulation=False))
     encoder.to(device, memory_format=torch.channels_last)
     copier.to(device)
     mean = torch.tensor((0.485, 0.456, 0.406), device=device).view(1, 3, 1, 1)
@@ -266,9 +279,9 @@ def pretrain(encoder: nn.Module, copier: CopyTeacher, data: Path, run_dir: Path,
         return lr * (step + 1) / warm if step < warm else \
             lr * 0.5 * (1 + math.cos(math.pi * (step - warm) / max(1, total - warm)))
 
-    cfg = {"encoder": encoder_name, "epochs": epochs, "batch": batch, "lr": lr, "size": size, "seed": seed,
-           "weight_decay": weight_decay, "warmup_epochs": warmup_epochs, "jitter": jitter, "images": len(kept),
-           **(config or {})}
+    cfg = {"encoder": encoder_name, "epochs": epochs, "batch": batch, "accum": accum, "lr": lr, "size": size,
+           "seed": seed, "weight_decay": weight_decay, "warmup_epochs": warmup_epochs, "jitter": jitter,
+           "images": len(kept), **(config or {})}
     ckpt, start, step = run_dir / "last.pt", 0, 0
     if ckpt.exists():
         c = torch.load(ckpt, map_location="cpu", weights_only=False)
@@ -305,13 +318,15 @@ def pretrain(encoder: nn.Module, copier: CopyTeacher, data: Path, run_dir: Path,
             for g in opt.param_groups:
                 g["lr"] = lr_at(step)
             x = prepare(x, gen)
-            with torch.autocast(**amp):
-                loss, _ = copier(x, encoder(x)[-2:])
-            opt.zero_grad(set_to_none=True)
-            loss.backward()
+            opt.zero_grad(set_to_none=True)  # before the forward pass, so the old gradients are freed first
+            for xm in x.chunk(accum):
+                with torch.autocast(**amp):
+                    loss, _ = copier(xm, encoder(xm)[-2:], with_cosine=False)
+                (loss / accum).backward()
+                tot += loss.detach() / accum
+            del x, xm, loss
             torch.nn.utils.clip_grad_norm_(params, 1.0, error_if_nonfinite=True)
             opt.step()
-            tot += loss.detach()
             seen, step = seen + 1, step + 1
             if seen % 500 == 0:
                 print(f"[pretrain] epoch {epoch + 1} step {seen}/{per_epoch} loss {tot.item() / seen:.4f} "
