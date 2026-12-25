@@ -602,3 +602,23 @@ Not copied: its boundary and hard-pixel losses. `--recipe sgd-crop`. Expected ~1
 Reading at 640 and 768 against C1: +3 or more = the recipe was a main cause and P1 is fine-tuned with C3's recipe; under +1
 = the recipe is not the problem. In between: both matter. C3 is a third run on dev beyond the two of Gate 2: it is a diagnosis,
 though its scores are still read against the unchanged gate values.
+
+## C3 control run, P1 smoke, ImageNet pack, 2026-12-24/25 (clone ~/avrh-ws21 at e12h1n f879b49)
+C3-smoke (1183655, nodemm05, 4 min): 60 steps, ~0.36 s/step at 640 (steps 50-60), peak 8.86 GiB allocated / 10.09
+reserved, 4 s of 26 waiting for data in the first epoch. C3 (1183656, `--recipe sgd-crop`, heights 640:896, teacher KD):
+COMPLETED on nodemm05, 103,092 steps in 8.26 h (0.29 s/step), peak 8.86 GiB. Dev mIoU, C1 in brackets:
+
+| height | 512 | 640 | 768 | 896 | 1024 |
+|---|---|---|---|---|---|
+| C3 | 67.55 | 69.17 | 70.57 | 71.02 | 70.73 |
+| C1 | (71.52) | (72.31) | (72.26) | (71.94) | (70.64) |
+
+PIDNet's published recipe on our network is 3.1 under C1 at 640 and 0.9 under at 896; only 1024 is level.
+P1-smoke (1183657, nodemm05): FAILED after 80 s, before any training: the job's test run failed in
+`tests/test_pretrain.py::test_learns_resumes_and_feeds_the_segmentation_network` (`torch.equal` of a CUDA tensor and a
+CPU tensor; the test only fails on a GPU node). No speed numbers yet.
+ImageNet-1k (`timm/imagenet-1k-wds`, 1,024 train shards, 154.4 GB): first job 1183658 cancelled (nodecpu04 has 134 GB
+free on /tmp); 1183659 on nodecpu10, 1.5 h: 5 shards at quality 80 -> 6,246 images, 0.15 GB, 0.024 GB per 1,000 images,
+estimate 30.8 GB for all (under 38, so continued); all shards downloaded in 49 min, packed with `--append` into
+`~/avrh_data/pretrain288` in 42 min. Manifest: 1,397,828 images (COCO 118,285 at quality 90 + ImageNet 1,279,543 at
+quality 80), 1,626 skipped, 34.78 GB (ImageNet part 30.3 GB). Home 84 GB used, ~16 GB free against the 100 GB cap.
