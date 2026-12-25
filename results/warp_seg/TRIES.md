@@ -622,3 +622,12 @@ free on /tmp); 1183659 on nodecpu10, 1.5 h: 5 shards at quality 80 -> 6,246 imag
 estimate 30.8 GB for all (under 38, so continued); all shards downloaded in 49 min, packed with `--append` into
 `~/avrh_data/pretrain288` in 42 min. Manifest: 1,397,828 images (COCO 118,285 at quality 90 + ImageNet 1,279,543 at
 quality 80), 1,626 skipped, 34.78 GB (ImageNet part 30.3 GB). Home 84 GB used, ~16 GB free against the 100 GB cap.
+
+### C3 verdict, 2026-12-25
+By the rule written before the run (under +1 = the recipe is not the problem): the recipe is not the problem. C3 is 3.1 under C1
+at 640 and 1.7 under at 768. Its low heights suffer more, as expected from crops cut at 0.5-2 times full size, but it does not
+beat C1 where it should be at its best either (1024: 70.7 against 70.6). C1's recipe stays.
+Three recipes give about 70-73 from ImageNet weights, and the same data gives 78-81 from DINOv3 weights (ViT). This points to
+the weights or the encoder itself; P1 separates the two. The dev-against-val difference stays unknown.
+P1 early check, made exact before any P1 result: epoch-10 weights, C1's recipe (the feature loss was dropped), and at least
+74.87 at 640 (2 over C2, the better run there), else P1 stops.

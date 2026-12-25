@@ -163,7 +163,7 @@ def test_learns_resumes_and_feeds_the_segmentation_network(packed, tmp_path):
             "--encoder-weights", str(w)]
     tws.main(args)
     got = torch.load(out / "weights.pt", weights_only=False)
-    assert torch.equal(got["state_dict"]["encoder.conv1.0.weight"], enc.state_dict()["conv1.0.weight"])
+    assert torch.equal(got["state_dict"]["encoder.conv1.0.weight"].cpu(), enc.state_dict()["conv1.0.weight"].cpu())
     assert len(got["config"]["encoder_sha256"]) == 64
     bad = [a if a != "resnet18d" else "repvgg_a0" for a in args]
     with pytest.raises(SystemExit, match="holds resnet18d"):
