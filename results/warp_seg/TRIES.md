@@ -622,3 +622,8 @@ free on /tmp); 1183659 on nodecpu10, 1.5 h: 5 shards at quality 80 -> 6,246 imag
 estimate 30.8 GB for all (under 38, so continued); all shards downloaded in 49 min, packed with `--append` into
 `~/avrh_data/pretrain288` in 42 min. Manifest: 1,397,828 images (COCO 118,285 at quality 90 + ImageNet 1,279,543 at
 quality 80), 1,626 skipped, 34.78 GB (ImageNet part 30.3 GB). Home 84 GB used, ~16 GB free against the 100 GB cap.
+
+## P1-smoke2, 2026-12-25 (clone ~/avrh-ws22 at e12h1n 4dcde2d)
+P1-smoke2 (1185542, `--max-steps 600`): queued ~2 h for a 3090, started 15:15 on node40, OUT_OF_MEMORY after 4 min 41 s,
+before the tests or any training step. Cause: on the 3090 nodes `/tmp` is a tmpfs (RAM, 62 GB), so the script's
+`cp -r` of the 34.8 GB pack into `/tmp` is charged to the job's 32 GB memory limit. No speed numbers; P1 not started.
