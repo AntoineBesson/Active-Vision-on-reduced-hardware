@@ -638,3 +638,10 @@ before the tests or any training step. Cause: on the 3090 nodes `/tmp` is a tmpf
 Fix, 2026-12-25: the job now reads the pack from home instead of copying it to /tmp (memory on the 3090 nodes), and the speed test
 is the first step of the P1 job itself: under 60 h and 22 GiB it goes on with P1 in the same job, otherwise it stops. It submits
 C1-P10 when the epoch-10 weights exist. Dry-run with stand-ins on CPU: refusal, full pass and second start.
+
+## P1 started, 2026-12-25 (clone ~/avrh-ws23 at e12h1n c3e742c)
+The pack is now read from home, with no copy into `/tmp`. A CPU job (1186736, nodecpu06) showed that compute nodes can
+run `sbatch` (`sbatch --test-only` for a 3090 job accepted), so P1 submits C1-P10 itself.
+P1 = 1186738 (nodemm05, started 22:28), resume job 1186739 (`afterany`). Tests 10 passed; speed test (P1-speed,
+600 steps): SPEED TEST PASS: 463 images/s, data_wait 0.003, peak 6.89 GiB, 41.9 h for 50 epochs of 1,397,828 images
+(so one resume after the 36 h limit). Epoch-10 weights expected ~8.4 h after the start.
