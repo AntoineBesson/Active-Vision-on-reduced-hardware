@@ -631,3 +631,10 @@ Three recipes give about 70-73 from ImageNet weights, and the same data gives 78
 the weights or the encoder itself; P1 separates the two. The dev-against-val difference stays unknown.
 P1 early check, made exact before any P1 result: epoch-10 weights, C1's recipe (the feature loss was dropped), and at least
 74.87 at 640 (2 over C2, the better run there), else P1 stops.
+## P1-smoke2, 2026-12-25 (clone ~/avrh-ws22 at e12h1n 4dcde2d)
+P1-smoke2 (1185542, `--max-steps 600`): queued ~2 h for a 3090, started 15:15 on node40, OUT_OF_MEMORY after 4 min 41 s,
+before the tests or any training step. Cause: on the 3090 nodes `/tmp` is a tmpfs (RAM, 62 GB), so the script's
+`cp -r` of the 34.8 GB pack into `/tmp` is charged to the job's 32 GB memory limit. No speed numbers; P1 not started.
+Fix, 2026-12-25: the job now reads the pack from home instead of copying it to /tmp (memory on the 3090 nodes), and the speed test
+is the first step of the P1 job itself: under 60 h and 22 GiB it goes on with P1 in the same job, otherwise it stops. It submits
+C1-P10 when the epoch-10 weights exist. Dry-run with stand-ins on CPU: refusal, full pass and second start.
