@@ -658,3 +658,8 @@ steps; C1's settings plus `--encoder-weights .../P1/encoder_e010.pt`). Dev mIoU,
 +1.48 at 640 over C1, under the 74.87 bar by 1.08. Lowest classes at 640: truck 37.7, pole 55.3, wall 58.1, bus 60.8.
 P1 continues (epoch 17 at 14:00 on 26 Dec, heldout cosine 0.630; 419-430 images/s in epochs 16-17 while C1-P10 shared
 the node, 461 before).
+
+### P1 early check verdict, 2026-12-26
+73.79 at 640 < 74.87: the rule written before the run says P1 stops. Antoine decides. P1 saves every epoch, so a stop can be undone.
+Pretraining does help (+1.48 at 640 over C1, the same recipe), but the stop value of Gate 2 is still 4.3 away. A caveat that
+we should have written before: epoch 10 of 50 is read while the learning rate is still high, so it understates the final weights.
