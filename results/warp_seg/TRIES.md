@@ -683,3 +683,15 @@ the dev cities (~73), so it lacks varied data. Precedent: arXiv 2004.14960, Fast
   remaining levers (rest of P1, a 1/4 skip) are worth discussing. A win from X1 alone is unlikely.
 - Caveats: the teacher was trained on the dev cities (as for every distilled run here); any claim must say that extra
   Cityscapes images were used, which the baselines did not have (YOLO26 has Objects365 and COCO instead).
+
+### X1 code review fixes, before any X1 job (2026-12-26, a1f17a8 on claude/project-thread-98xpn9)
+A review of 2de8001/31b7ba8 found, among others: with 6 extra images in a batch of 8 the KD term was a mean over the 2
+real frames only, so each real frame had 4x the KD weight it has in C1-P10 (now: the extra frames' labelled cells count
+in the denominator, as their pixels do in the cross-entropy); the bonnet mask also read labels of the 3 dev cities (now
+the 15 train cities only); and the "unsure" rule compared the best class with the sum of the 19 scores, which ignores the
+teacher's "no object" share (now `max(sum, 1)`: a void region with small scores is ignored instead of labelled). This
+refines the pre-registered label rule before any label exists. Also fixed: fetch robustness (a dead session no longer stops
+the others; zips closed; only a failed first read asks for a new login; the session file is deleted whenever fetch ends;
+never waits past the job's end), min_conf recorded by `run` and read by `finalize`, lazy remotezip import, MixedSet guards,
+teacher weights cross-check. Tests: 54 passed (CPU job 1188935). Not changed: `--max-gb 8.5` and reading the extra images
+from home (to be checked in a smoke).
