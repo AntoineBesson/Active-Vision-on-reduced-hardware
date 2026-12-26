@@ -663,3 +663,22 @@ the node, 461 before).
 73.79 at 640 < 74.87: the rule written before the run says P1 stops. Antoine decides. P1 saves every epoch, so a stop can be undone.
 Pretraining does help (+1.48 at 640 over C1, the same recipe), but the stop value of Gate 2 is still 4.3 away. A caveat that
 we should have written before: epoch 10 of 50 is read while the learning rate is still high, so it understates the final weights.
+P1 stopped on the owner's request at 14:06 on 26 Dec: 1186738 cancelled after 15.6 h (17 epochs done; `last.pt` saved
+at the end of epoch 17), resume job 1186739 cancelled before it started. Kept: all of `~/avrh_results/warp_seg/pretrain/P1`
+(`encoder_e010.pt`, `last.pt`, `log.jsonl`, `speed.txt`) and `~/avrh_data/pretrain288`.
+
+## X1: 20,000 extra Cityscapes images labelled by the teacher (written before the run, 2026-12-26)
+Antoine, 2026-12-26: stop P1, then try the extra images. Reason: our conv net fits its 2,567 training frames (~86) but not
+the dev cities (~73), so it lacks varied data. Precedent: arXiv 2004.14960, Fast-SCNN 68.6 -> 72.5 on Cityscapes val with
+~40,000 teacher-labelled images (here ~20,000, so expect less).
+- Images: `leftImg8bit_trainextra` (19,998 images, 23 cities, none of them in dev, val or test), kept as JPEG quality 90 at full size.
+- Labels: the Task 6 teacher (Mask2Former Swin-L), hard classes at full size (hard beat soft in that paper); ignored where the
+  best class has < 50% of the score and on our own car's bonnet. The coarse labels of Cityscapes are not used.
+- Run X1 = C1-P10 (repvgg_a1, `encoder_e010.pt`, heights 512-896, teacher KD on the real frames, seed 0) plus 6 extra images in
+  every batch of 8, half of them class-balanced, and 320 epochs' worth of steps instead of 160 (102,400), because there is
+  ~9x more data. Two things change, so X1 does not separate "more data" from "longer".
+- Reading, dev cities at 640 (C1-P10: 73.79) and 896, Gate 2 values unchanged: win 79.4 / 80.8, stop < 78.1 / < 79.7.
+  At 640: below 76.0 = the conv net line stops (recommendation to Antoine). 76.0 to 78.1 = still a fail of Gate 2, but the
+  remaining levers (rest of P1, a 1/4 skip) are worth discussing. A win from X1 alone is unlikely.
+- Caveats: the teacher was trained on the dev cities (as for every distilled run here); any claim must say that extra
+  Cityscapes images were used, which the baselines did not have (YOLO26 has Objects365 and COCO instead).
