@@ -55,12 +55,13 @@ def warp_teacher(idx: torch.Tensor, logp: torch.Tensor, theta: torch.Tensor,
     """The teacher under the image's own ``theta`` (``augment_batch``): ``(probs, inside)`` at the cache
     resolution, or at ``hw`` (random crops: the crop size / 4). ``theta`` is in normalised coordinates, so the crop, scale and flip are the image's
     exactly. Probabilities (never class indices) are interpolated; ``inside`` is False wherever a
-    sample touches the zoom-out padding."""
+    sample touches the zoom-out padding, and everywhere for a sample without a teacher (``logp`` > 0)."""
     p = dense_probs(idx, logp)
     grid = F.affine_grid(theta.to(p.device, p.dtype), [*p.shape[:2], *(hw or p.shape[-2:])], align_corners=False)
     q = F.grid_sample(p, grid, mode="bilinear", padding_mode="zeros", align_corners=False)
     mass = q.sum(1, keepdim=True)
-    return q / mass.clamp(min=_EPS), mass[:, 0] > 1 - 1e-3
+    has = (logp.flatten(1)[:, 0] <= 0).to(mass.device)
+    return q / mass.clamp(min=_EPS), (mass[:, 0] > 1 - 1e-3) & has[:, None, None]
 
 
 class FeatureDistiller(torch.nn.Module):

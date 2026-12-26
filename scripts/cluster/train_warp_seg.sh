@@ -56,6 +56,10 @@ if [[ -n "${TEACHER:-}" ]]; then  # Task 6: TEACHER=<cache folder of scripts.cac
     KD_ARGS=(--teacher-cache "$CS/teacher")
     TESTS+=(tests/test_warp_seg_distill.py)
 fi
+if [[ -n "${EXTRA_IMAGES:-}" ]]; then  # self-training: folder of scripts.pseudo_label, read from home
+    KD_ARGS+=(--extra-images "$EXTRA_IMAGES")
+    TESTS+=(tests/test_extra.py)
+fi
 python -m pytest -q "${TESTS[@]}"
 
 mkdir -p "$RUN"

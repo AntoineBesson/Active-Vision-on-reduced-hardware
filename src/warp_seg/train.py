@@ -96,6 +96,9 @@ class TrainConfig:
     # PIDNet and most small conv nets are trained; "adamw" is the recipe of every earlier run
     recipe: str = "adamw"
     crop: Tuple[int, int] = (1024, 1024)  # sgd-crop only; heights then only matter for evaluation
+    # Self-training (warp_seg.extra): this many teacher-labelled extra images in every batch; sha256 of their index
+    extra_per_batch: int = 0
+    extra_sha256: str = ""
     max_steps: Optional[int] = None  # smoke tests
     notes: Dict[str, str] = field(default_factory=dict)
 
@@ -110,6 +113,8 @@ class TrainConfig:
         if self.recipe == "sgd-crop" and (not self.encoder or self.mode != "U" or self.lam_feat > 0
                                           or any(v % 32 for v in self.crop)):
             raise ValueError("sgd-crop: ConvSegNet, mode U, no feature teacher, crop sizes multiples of 32")
+        if (self.extra_per_batch > 0) != bool(self.extra_sha256) or not 0 <= self.extra_per_batch < self.batch:
+            raise ValueError("extra images: fewer than the batch, and with the sha256 of their index")
         scale = 10.0 if self.loss == "ohem" else 1.0
         if self.lam_smooth is None:
             self.lam_smooth = 0.1 * scale
@@ -355,8 +360,12 @@ def run_training(cfg: TrainConfig, model: nn.Module, train_set, dev_set, out_dir
     with open(out_dir / "log.jsonl", "a", encoding="utf-8") as logf:
         for epoch in range(start_epoch, cfg.epochs):
             gen.manual_seed(cfg.seed * 7919 + epoch)
+            if cfg.extra_per_batch:
+                order = dict(batch_sampler=list(train_set.batches(cfg.seed, epoch)))
+            else:
+                order = dict(batch_size=cfg.batch, shuffle=True, drop_last=True)
             loader = torch.utils.data.DataLoader(
-                train_set, batch_size=cfg.batch, shuffle=True, drop_last=True, num_workers=workers,
+                train_set, **order, num_workers=workers,
                 generator=torch.Generator().manual_seed(cfg.seed * 1000 + epoch),
                 pin_memory=str(device).startswith("cuda"), persistent_workers=False,
                 prefetch_factor=4 if workers > 0 else None)

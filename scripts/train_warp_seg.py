@@ -78,6 +78,7 @@ def cmd_train(a) -> None:
                 setattr(a, k, v)
     if a.lr_backbone is None:
         a.lr_backbone = 3e-4 if a.encoder else 1e-4
+    extra_sha = hashlib.sha256((Path(a.extra_images) / "index.json").read_bytes()).hexdigest() if a.extra_images else ""
     cfg = TrainConfig(name=a.name, mode=a.mode, head=a.head, depth=a.depth, heights=_ints(a.heights),
                       stem_scale=a.stem_scale, eval_height=monitor_height(_ints(a.heights)),
                       encoder=a.encoder, dec_ch=a.dec_ch, lam_feat=a.lam_feat if a.feat_teacher else 0.0,
@@ -88,6 +89,7 @@ def cmd_train(a) -> None:
                       epochs=a.epochs, batch=a.batch, lr_backbone=a.lr_backbone, lr_head=a.lr_head,
                       layer_decay=a.layer_decay, weight_decay=a.weight_decay, warmup_epochs=a.warmup_epochs,
                       seed=a.seed, pretrained=not a.no_pretrained, eval_every=a.eval_every,
+                      extra_per_batch=a.extra_per_batch if a.extra_images else 0, extra_sha256=extra_sha,
                       max_steps=a.max_steps, frame_hw=tuple(_ints(a.frame_hw)),
                       geometry_aware=not a.no_geometry, loss=a.loss, lam_smooth=a.lam_smooth, lam_ent=a.lam_ent,
                       alpha_hold_epochs=a.alpha_hold_epochs, alpha_full_epoch=a.alpha_full_epoch,
@@ -101,6 +103,12 @@ def cmd_train(a) -> None:
     cache = Path(a.cache_dir) if a.cache_dir else None
     train_set = CityscapesFine(a.cityscapes, split["train"], cache_dir=cache, teacher_dir=a.teacher_cache)
     dev_set = CityscapesFine(a.cityscapes, split["dev"], cache_dir=cache)
+    if a.extra_images:
+        from warp_seg.extra import MixedSet
+
+        train_set = MixedSet(train_set, a.extra_images, cfg.extra_per_batch, cfg.batch, exclude=split["dev"])
+        print(f"[train_warp_seg] {cfg.name}: + {len(train_set.keys)} teacher-labelled images "
+              f"({len(train_set.extra_cities)} cities), {cfg.extra_per_batch} in every batch of {cfg.batch}", flush=True)
     print(f"[train_warp_seg] {cfg.name}: {len(train_set)} train frames ({len(split['train'])} cities), "
           f"{len(dev_set)} dev frames ({', '.join(split['dev'])})", flush=True)
     model = _model(cfg, a.dinov3_weights, pretrained=False if cfg.encoder_weights else None)
@@ -211,6 +219,8 @@ def main(argv=None) -> None:
     t.add_argument("--cache-dir", default=None, help="decoded-array cache (e.g. on /tmp)")
     t.add_argument("--split", default=None)
     t.add_argument("--teacher-cache", default=None, help="Task 6: distil from this scripts.cache_teacher folder")
+    t.add_argument("--extra-images", default="", help="also train on this folder of scripts.pseudo_label")
+    t.add_argument("--extra-per-batch", type=int, default=6, help="used only with --extra-images")
     t.add_argument("--lam-kd", type=float, default=1.0, help="used only with --teacher-cache (pre-registered 1.0)")
     t.add_argument("--kd-temp", type=float, default=2.0, help="pre-registered 2.0")
     t.add_argument("--run-dir", required=True)
