@@ -645,3 +645,16 @@ run `sbatch` (`sbatch --test-only` for a 3090 job accepted), so P1 submits C1-P1
 P1 = 1186738 (nodemm05, started 22:28), resume job 1186739 (`afterany`). Tests 10 passed; speed test (P1-speed,
 600 steps): SPEED TEST PASS: 463 images/s, data_wait 0.003, peak 6.89 GiB, 41.9 h for 50 epochs of 1,397,828 images
 (so one resume after the 36 h limit). Epoch-10 weights expected ~8.4 h after the start.
+
+## C1-P10: C1 from P1's epoch-10 weights, 2026-12-26 (clone ~/avrh-ws23 at e12h1n c3e742c)
+P1 wrote `encoder_e010.pt` and submitted C1-P10 itself (1187799, nodemm05, started 07:24, COMPLETED in 4.4 h, 51,200
+steps; C1's settings plus `--encoder-weights .../P1/encoder_e010.pt`). Dev mIoU, C1 (ImageNet weights) in brackets:
+
+| height | 512 | 640 | 768 | 896 | 1024 |
+|---|---|---|---|---|---|
+| C1-P10 | 73.82 | 73.79 | 73.59 | 73.14 | 70.87 |
+| C1 | (71.52) | (72.31) | (72.26) | (71.94) | (70.64) |
+
++1.48 at 640 over C1, under the 74.87 bar by 1.08. Lowest classes at 640: truck 37.7, pole 55.3, wall 58.1, bus 60.8.
+P1 continues (epoch 17 at 14:00 on 26 Dec, heldout cosine 0.630; 419-430 images/s in epochs 16-17 while C1-P10 shared
+the node, 461 before).
