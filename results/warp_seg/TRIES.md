@@ -689,3 +689,5 @@ the dev cities (~73), so it lacks varied data. Precedent: arXiv 2004.14960, Fast
   weighed in C1-P10, and the 6 extra images keep 75% of the cross-entropy. Also corrected: the confidence threshold was
   relative and let nearly empty regions through; the bonnet mask sampled dev-city labels; download robustness.
   The first label job prints a check on 100 real training-city frames (share kept, share right, unlabelled share ignored).
+- The same review was also fixed in parallel in a1f17a8 (54 tests passed on the cluster, CPU job 1188935). The merge keeps one
+  version of the code, d4fe400's, so that the teacher loss is not scaled twice; X1 runs from the merge, not from a1f17a8.
