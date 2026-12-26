@@ -28,7 +28,6 @@ import shutil
 import time
 
 import requests
-from remotezip import RemoteZip
 
 LOGIN_URL = "https://www.cityscapes-dataset.com/login/"
 PACKAGE_URL = "https://www.cityscapes-dataset.com/file-handling/?packageID={}"
@@ -57,6 +56,8 @@ def login(user: str, password: str) -> dict:
 
 
 def download_package(name: str, out: str, user: str, password: str, retry_s: int) -> None:
+    from remotezip import RemoteZip
+
     package_id, prefix = PACKAGES[name]
     tmp_dir = os.path.join(out, "_tmp")
     while True:
