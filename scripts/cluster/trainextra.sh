@@ -1,15 +1,16 @@
 #!/bin/bash
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=16G
-# Extra Cityscapes images: fetch, label, index (results/warp_seg/TRIES.md, "X1"). Submit in this order; STEP=fetch needs
-# the session file of trainextra_login.sh. With afterok a failed step never starts the next one.
+# Extra Cityscapes images: fetch, label, index (results/warp_seg/TRIES.md, "X1"). Submit in this order; STEP=fetch waits
+# for the login (trainextra_login.sh, by the account's owner), and for a new one if the site closes the session.
+# With afterok a failed step never starts the next one.
 #   S="sbatch --parsable --kill-on-invalid-dep=yes --output=$HOME/avrh_jobs/%x_%j.out"; J=scripts/cluster/trainextra.sh
-#   F=$($S --job-name=xt-fetch --partition=CPU --time=24:00:00 --export=ALL,REPO=$PWD,STEP=fetch $J)
+#   F=$($S --job-name=xt-fetch --partition=CPU --time=12:00:00 --cpus-per-task=2 --mem=6G --export=ALL,REPO=$PWD,STEP=fetch $J)
 #   for i in 0 1 2; do $S --job-name=xt-label$i --partition=P100 --gres=gpu:1 --time=08:00:00 \
 #       --dependency=afterok:$F --export=ALL,REPO=$PWD,STEP=label,SHARD=$i/3 $J; done          # -> L0 L1 L2
 #   $S --job-name=xt-index --partition=CPU --time=01:00:00 --dependency=afterok:$L0:$L1:$L2 \
 #       --export=ALL,REPO=$PWD,STEP=index $J
-# Every step is resumable: submit it again. fetch ends with code 3 when the site closed the session (log in again).
+# Every step is resumable: submit it again.
 set -euo pipefail
 : "${STEP:?}" "${REPO:?}" "${DATA:=$HOME/avrh_data/trainextra}" "${TEACHER_DIR:=$HOME/avrh_data/weights/teacher}"
 module purge
@@ -21,7 +22,7 @@ export HF_HUB_OFFLINE=1 PYTHONUNBUFFERED=1
 cd "$REPO"
 git log --oneline -1
 case "$STEP" in
-    fetch) python -m scripts.get_trainextra fetch --out "$DATA" ;;
+    fetch) python -m scripts.get_trainextra fetch --out "$DATA" --wait-hours 36 ;;
     label) python -m scripts.pseudo_label run --data "$DATA" --teacher "$TEACHER_DIR" \
                --train-zip "$HOME/avrh_data/cityscapes_train.zip" --shard "${SHARD:?}" ;;
     index) python -m scripts.pseudo_label finalize --data "$DATA" --teacher "$TEACHER_DIR" ;;

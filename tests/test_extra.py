@@ -66,7 +66,9 @@ def test_fetch_converts_skips_resumes_and_stops(tmp_path):
     assert not (out / "images.json").exists() and not list(out.rglob("*.tmp"))
     first = {p: p.stat().st_mtime_ns for p in out.glob("images/*/*.jpg")}
     assert len(first) == 3  # the black one is set aside, not written
-    assert not _fetch(out, blob, max_gb=1e-9)
+    with pytest.raises(SystemExit) as e:  # a full disk is not cured by a new login
+        _fetch(tmp_path / "full", blob, sessions=(1,), max_gb=1e-9)
+    assert e.value.code == 4
     assert _fetch(out, blob)
     info = json.loads((out / "images.json").read_text())
     assert info["images"] == 5 and len(info["skipped"]) == 1 and info["complete"]
@@ -89,6 +91,34 @@ def test_login_keeps_no_password(tmp_path, monkeypatch):
     with pytest.raises(SystemExit) as e:
         gt.main(["fetch", "--out", str(tmp_path / "o"), "--session", str(tmp_path / "none")])
     assert e.value.code == 3
+
+
+def test_fetch_waits_for_a_login_and_for_a_new_one(tmp_path):
+    import threading
+    import time
+
+    blob, f, out = _remote(), tmp_path / "session", tmp_path / "x"
+
+    def opener(cookies):  # the first login is already dead when it is used
+        if cookies["sid"] == "old":
+            raise OSError("login page instead of the zip")
+        return zipfile.ZipFile(io.BytesIO(blob))
+
+    def sign_in(sid):
+        f.with_suffix(".tmp").write_text(json.dumps([{"sid": sid}]))
+        f.with_suffix(".tmp").replace(f)
+
+    orig = gt.wait_for_login
+    a = SimpleNamespace(session=f, out=out, quality=85, max_gb=1, limit=0, wait_hours=0.01)
+    timers = [threading.Timer(0.3, sign_in, ["old"]), threading.Timer(1.5, sign_in, ["new"])]
+    gt.wait_for_login = lambda s, u, h: orig(s, u, h, poll_s=0.05)
+    try:
+        t0 = time.time()
+        [t.start() for t in timers]
+        gt.cmd_fetch(a, opener, frame_hw=HW, wait_s=0)
+    finally:
+        gt.wait_for_login = orig
+    assert time.time() - t0 > 1.4 and (out / "images.json").exists() and not f.exists()
 
 
 def test_pseudo_labels_ignore_unsure_pixels_and_the_bonnet():

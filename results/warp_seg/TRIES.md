@@ -671,7 +671,8 @@ at the end of epoch 17), resume job 1186739 cancelled before it started. Kept: a
 Antoine, 2026-12-26: stop P1, then try the extra images. Reason: our conv net fits its 2,567 training frames (~86) but not
 the dev cities (~73), so it lacks varied data. Precedent: arXiv 2004.14960, Fast-SCNN 68.6 -> 72.5 on Cityscapes val with
 ~40,000 teacher-labelled images (here ~20,000, so expect less).
-- Images: `leftImg8bit_trainextra` (19,998 images, 23 cities, none of them in dev, val or test), kept as JPEG quality 90 at full size.
+- Images: `leftImg8bit_trainextra` (19,998 images, 23 cities, none of them in dev, val or test), kept as JPEG quality 85 at full size
+  (home space is short; 90 was planned, changed before any download).
 - Labels: the Task 6 teacher (Mask2Former Swin-L), hard classes at full size (hard beat soft in that paper); ignored where the
   best class has < 50% of the score and on our own car's bonnet. The coarse labels of Cityscapes are not used.
 - Run X1 = C1-P10 (repvgg_a1, `encoder_e010.pt`, heights 512-896, teacher KD on the real frames, seed 0) plus 6 extra images in

@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Fetch the 19,998 extra Cityscapes images (``leftImg8bit_trainextra.zip``, 44 GB) without ever storing the zip:
-each image is read out of the remote zip, re-encoded as JPEG at full size and kept (~9 GB in all).
+each image is read out of the remote zip, re-encoded as JPEG at full size and kept (~6-8 GB in all).
 
     python -m scripts.get_trainextra login                  # once, by the account's owner: asks name and password
     python -m scripts.get_trainextra fetch --out ~/avrh_data/trainextra    # unattended, resumable
 
 ``login`` keeps neither the name nor the password. It writes the site's session cookies to ``~/.avrh_cityscapes_session``
-(readable by the owner only); ``fetch`` deletes that file once every image is there. When the site ends the session,
-``fetch`` stops with exit code 3: log in again and submit the same command. Files appear only when complete::
+(readable by the owner only); ``fetch`` deletes that file once every image is there. ``fetch`` may be started before the
+login: it waits for the session file, and when the site ends the session it waits for a new login (``--wait-hours``,
+then exit code 3; starting it again goes on where it stopped). Files appear only when complete::
 
     OUT/images/<city>/<key>.jpg     OUT/skipped.jsonl (unreadable or black images)     OUT/images.json (at the end)
 
@@ -38,6 +39,7 @@ PACKAGE_ID = 4  # leftImg8bit_trainextra.zip
 PREFIX, SUFFIX = "leftImg8bit/train_extra/", "_leftImg8bit.png"
 SESSION = Path.home() / ".avrh_cityscapes_session"
 FRAME_HW = (1024, 2048)
+LOST = "connection or session lost"
 
 
 def cmd_login(a) -> None:
@@ -48,10 +50,12 @@ def cmd_login(a) -> None:
     except LoginError as e:
         raise SystemExit(str(e))
     path = Path(a.session)
-    path.unlink(missing_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.unlink(missing_ok=True)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w") as f:
         json.dump(cookies, f)
+    tmp.replace(path)  # a waiting `fetch` never sees half a file
     print(f"LOGIN_OK: {len(cookies)} sessions saved in {path}")
 
 
@@ -75,9 +79,10 @@ def convert(png: bytes, quality: int, frame_hw=FRAME_HW) -> bytes:
     return buf.tobytes()
 
 
-def fetch(open_zip, sessions: list, out: Path, quality: int = 90, max_gb: float = 11.0, limit: int = 0,
-          retries: int = 6, wait_s: float = 20.0, frame_hw=FRAME_HW) -> bool:
-    """Every member of the remote zip into ``out`` with one thread per session. True when all are there."""
+def fetch(open_zip, sessions: list, out: Path, quality: int = 85, max_gb: float = 8.5, limit: int = 0,
+          retries: int = 9, wait_s: float = 20.0, frame_hw=FRAME_HW) -> bool:
+    """Every member of the remote zip into ``out`` with one thread per session. True when all are there,
+    False when the connection or the session was lost; ``SystemExit`` for what a new login cannot repair."""
     out.mkdir(parents=True, exist_ok=True)
     skipped = out / "skipped.jsonl"
     with open_zip(sessions[0]) as z:
@@ -109,7 +114,7 @@ def fetch(open_zip, sessions: list, out: Path, quality: int = 90, max_gb: float 
                     print(f"[trainextra] {type(e).__name__} on {m} (try {fails}/{retries})", flush=True)
                     if fails >= retries:
                         with lock:
-                            state["stop"] = state["stop"] or "connection or session lost"
+                            state["stop"] = state["stop"] or LOST
                         return
                     time.sleep(wait_s * fails)
                     continue
@@ -146,6 +151,8 @@ def fetch(open_zip, sessions: list, out: Path, quality: int = 90, max_gb: float 
     left = [m for m in members if m not in bad and not target(out, m).exists()]
     if left:
         print(f"[trainextra] STOPPED: {state['stop']}; {len(left)} images left", flush=True)
+        if state["stop"] != LOST:
+            raise SystemExit(4)
         return False
     keys = sorted(f"{p.parent.name}/{p.stem}" for p in (out / "images").glob("*/*.jpg"))
     (out / "images.json").write_text(json.dumps({"images": len(keys), "skipped": sorted(bad), "jpeg_quality": quality,
@@ -154,22 +161,33 @@ def fetch(open_zip, sessions: list, out: Path, quality: int = 90, max_gb: float 
     return True
 
 
-def cmd_fetch(a) -> None:
-    from remotezip import RemoteZip
+def wait_for_login(session: Path, used: int, hours: float, poll_s: float = 15.0) -> int:
+    """The modification time of a session file other than the one ``used`` up; exit code 3 after ``hours``."""
+    end, told = time.time() + hours * 3600, False
+    while not session.exists() or session.stat().st_mtime_ns == used:
+        if time.time() >= end:
+            print("[trainextra] no login: run `python -m scripts.get_trainextra login`, then start this again")
+            sys.exit(3)
+        if not told:
+            print("[trainextra] WAITING_FOR_LOGIN (scripts/cluster/trainextra_login.sh)", flush=True)
+            told = True
+        time.sleep(min(poll_s, max(0.0, end - time.time())))
+    return session.stat().st_mtime_ns
 
-    session = Path(a.session)
-    if not session.exists():
-        print(f"{session} is missing: run `python -m scripts.get_trainextra login` first")
-        sys.exit(3)
-    sessions = json.loads(session.read_text())
-    try:
-        ok = fetch(lambda c: RemoteZip(PACKAGE_URL.format(PACKAGE_ID), cookies=c), sessions, Path(a.out).expanduser(),
-                   a.quality, a.max_gb, a.limit)
-    except Exception as e:  # the very first read of the zip failed
-        print(f"[trainextra] cannot open the package ({type(e).__name__}): log in again")
-        ok = False
-    if not ok:
-        sys.exit(3)
+
+def cmd_fetch(a, open_zip=None, **kw) -> None:
+    if open_zip is None:
+        from remotezip import RemoteZip
+
+        open_zip = lambda c: RemoteZip(PACKAGE_URL.format(PACKAGE_ID), cookies=c)  # noqa: E731
+    session, used, ok = Path(a.session), 0, False
+    while not ok:
+        used = wait_for_login(session, used, a.wait_hours)
+        try:
+            ok = fetch(open_zip, json.loads(session.read_text()), Path(a.out).expanduser(), a.quality, a.max_gb, a.limit,
+                       **kw)
+        except Exception as e:  # the very first read of the zip failed
+            print(f"[trainextra] cannot open the package ({type(e).__name__}): a new login is needed", flush=True)
     if not a.limit:
         session.unlink()
 
@@ -182,9 +200,10 @@ def main(argv=None) -> None:
     s.set_defaults(fn=cmd_login)
     f = sub.add_parser("fetch")
     f.add_argument("--out", required=True)
-    f.add_argument("--quality", type=int, default=90)
-    f.add_argument("--max-gb", type=float, default=11.0, help="stop before the home folder fills up")
+    f.add_argument("--quality", type=int, default=85)
+    f.add_argument("--max-gb", type=float, default=8.5, help="stop before the home folder fills up")
     f.add_argument("--limit", type=int, default=0, help="first N images only (a trial)")
+    f.add_argument("--wait-hours", type=float, default=0, help="wait this long for a login, each time one is needed")
     f.set_defaults(fn=cmd_fetch)
     for q in (s, f):
         q.add_argument("--session", default=str(SESSION))
