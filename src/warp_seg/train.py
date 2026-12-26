@@ -28,7 +28,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from .data import IGNORE, augment_batch, random_crop_batch
-from .distill import kd_loss, warp_teacher
+from .distill import has_teacher, kd_loss, warp_teacher
 from .frontend import unwarp_logits
 
 __all__ = ["TrainConfig", "param_groups", "lr_factor", "height_for_step", "frame_logits", "run_training",
@@ -413,7 +413,9 @@ def run_training(cfg: TrainConfig, model: nn.Module, train_set, dev_set, out_dir
                 if cfg.lam_kd > 0:
                     probs, inside = warp_teacher(*(t.to(device, non_blocking=True) for t in teach), theta,
                                                  tuple(v // 4 for v in cfg.crop) if crops else None)
-                    kd = kd_loss(logits, probs, inside, y, cfg.kd_temp, IGNORE)
+                    # extra images (no teacher) count in the mean as in the cross-entropy: a real frame keeps the
+                    # KD weight it has in a batch of real frames only
+                    kd = kd_loss(logits, probs, inside, y, cfg.kd_temp, IGNORE, has=has_teacher(teach[1]))
                     loss = loss + cfg.lam_kd * kd
                 if ft is not None:
                     loss = loss + cfg.lam_feat * ft

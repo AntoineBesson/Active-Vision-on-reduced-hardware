@@ -47,6 +47,9 @@ class MixedSet(torch.utils.data.Dataset):
             raise ValueError(f"extra images from evaluation cities: {sorted(clash)}")
         c = np.asarray(index["counts"])[:, :19]
         self.with_class = [w for w in (np.flatnonzero(c[:, k] >= min_pixels) for k in range(19)) if len(w)]
+        if not self.with_class:
+            raise ValueError(f"no extra image has {min_pixels} pixels of any class: the labels are empty")
+        self.weights_sha256 = index.get("weights_sha256", "")
         self.cities, self.teacher_dir = real.cities, real.teacher_dir
 
     def __len__(self) -> int:
@@ -75,7 +78,7 @@ class MixedSet(torch.utils.data.Dataset):
         for s in range(steps):
             extra = []
             for k in range(self.per_batch):
-                if k % 2 == 0:
+                if (s * self.per_batch + k) % 2 == 0:  # half uniform, also with one extra image per batch
                     extra.append(int(rng.integers(len(self.keys))))
                 else:
                     pool = self.with_class[int(rng.integers(len(self.with_class)))]

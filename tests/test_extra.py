@@ -123,7 +123,7 @@ def test_fetch_waits_for_a_login_and_for_a_new_one(tmp_path):
 
 def test_pseudo_labels_ignore_unsure_pixels_and_the_bonnet():
     s = torch.zeros(1, 19, 4, 8)
-    s[0, 13], s[0, 0, :, 4:] = 0.6, 0.55  # right half: 0.6 against 0.55
+    s[0, 13], s[0, 0, :, 4:] = 0.7, 0.55  # right half: 0.7 against 0.55
     void = torch.zeros(16, 32, dtype=torch.bool)
     void[12:] = True
     lab = pl.pseudo_label(s, (16, 32), void, 0.6)
@@ -218,3 +218,81 @@ def test_samples_without_a_teacher_add_no_distillation():
     theta = torch.tensor([[1.0, 0, 0], [0, 1, 0]]).expand(2, 2, 3)
     p, inside = warp_teacher(idx, logp, theta)
     assert inside[0].any() and not inside[1].any() and torch.isfinite(p).all()
+
+
+def test_extra_images_leave_the_kd_weight_of_real_frames_unchanged():
+    from warp_seg.distill import kd_loss
+
+    g = torch.Generator().manual_seed(0)
+    logits, probs = torch.randn(2, 19, 32, 64, generator=g), torch.rand(2, 19, 8, 16, generator=g)
+    probs = probs / probs.sum(1, keepdim=True)
+    y = torch.zeros(2, 32, 64, dtype=torch.long)
+    real = kd_loss(logits, probs, torch.ones(2, 8, 16, dtype=torch.bool), y)
+    assert torch.isclose(real, kd_loss(logits, probs, torch.ones(2, 8, 16, dtype=torch.bool), y,
+                                       has=torch.ones(2, dtype=torch.bool)))
+    # a batch of 8: the 2 real frames, then 6 extra ones without a teacher (as warp_teacher marks them)
+    logits8 = torch.cat([logits, torch.randn(6, 19, 32, 64, generator=g)])
+    probs8 = torch.cat([probs, torch.full((6, 19, 8, 16), 1 / 19)])
+    inside8 = torch.zeros(8, 8, 16, dtype=torch.bool)
+    inside8[:2] = True
+    has = torch.tensor([True] * 2 + [False] * 6)
+    mixed = kd_loss(logits8, probs8, inside8, torch.zeros(8, 32, 64, dtype=torch.long), has=has)
+    # each real frame weighs 1/8 of the batch, as its pixels do in the cross-entropy: KD_i / 8, not KD_i / 2
+    assert torch.isclose(mixed * 8, real * 2, rtol=1e-5)
+
+
+def test_a_dead_session_leaves_its_images_to_the_others(tmp_path):
+    blob, out = _remote(), tmp_path / "x"
+
+    def opener(cookies):
+        if cookies == 1:
+            raise OSError("this session was closed by the site")
+        return zipfile.ZipFile(io.BytesIO(blob))
+
+    assert _fetch(out, blob, sessions=(2, 1), opener=opener)  # the listing uses session 2
+    assert json.loads((out / "images.json").read_text())["images"] == 5
+
+
+def test_the_session_file_never_outlives_the_run(tmp_path):
+    blob, f = _remote(), tmp_path / "session"
+    f.write_text(json.dumps([{"sid": "a"}]))
+    a = SimpleNamespace(session=f, out=tmp_path / "x", quality=85, max_gb=1e-9, limit=0, wait_hours=0)
+    with pytest.raises(SystemExit) as e:  # over the size limit: exit 4, and the session is deleted
+        gt.cmd_fetch(a, lambda c: zipfile.ZipFile(io.BytesIO(blob)), frame_hw=HW, wait_s=0)
+    assert e.value.code == 4 and not f.exists()
+    f.write_text(json.dumps([{"sid": "a"}]))
+    a.max_gb, a.limit = 1, 2  # a trial that works keeps it, for the full run
+    gt.cmd_fetch(a, lambda c: zipfile.ZipFile(io.BytesIO(blob)), frame_hw=HW, wait_s=0)
+    assert f.exists()
+
+
+def test_scores_without_any_class_are_ignored():
+    s = torch.zeros(1, 19, 4, 8)
+    s[0, 2] = 0.02  # "no object" for the teacher: 2% for one class, 0 for all others
+    s[0, 5, :, 4:] = 0.9
+    lab = pl.pseudo_label(s, (4, 8), torch.zeros(4, 8, dtype=torch.bool), 0.5)
+    assert (lab[:, :4] == IGNORE).all() and (lab[:, 4:] == 5).all()
+
+
+def test_the_bonnet_mask_reads_no_dev_city(tmp_path):
+    z = tmp_path / "train.zip"
+    car, road = np.ones((8, 16), np.uint8), np.full((8, 16), 7, np.uint8)
+    with zipfile.ZipFile(z, "w") as w:
+        w.writestr("gtFine/train/zurich/zurich_000000_000019_gtFine_labelIds.png", _png(car))
+        w.writestr("gtFine/train/aachen/aachen_000000_000019_gtFine_labelIds.png", _png(road))
+    assert not pl.bonnet_mask(z, ["aachen"]).any()
+
+
+def test_labels_record_the_settings_they_were_made_with(labelled):
+    cs, split, data = labelled
+    assert json.loads((data / "index.json").read_text())["min_conf"] == 0.05
+    with pytest.raises(SystemExit, match="labels were made with"):
+        pl._record_settings(data, 0.5)
+
+
+def test_the_login_helper_needs_no_remotezip(monkeypatch):
+    import importlib
+
+    monkeypatch.setitem(sys.modules, "remotezip", None)  # `import remotezip` now fails
+    monkeypatch.delitem(sys.modules, "scripts.get_val", raising=False)
+    importlib.import_module("scripts.get_val")

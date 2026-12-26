@@ -8,7 +8,7 @@
 has less than ``--min-conf`` of the score, and on our own car's bonnet, which the real labels also ignore (the mask is
 measured on real train labels). ``run`` skips finished images. ``finalize`` refuses a missing label and writes
 ``DATA/index.json`` with the pixel count of every class per image, for the class-balanced sampling.
-Inference only; reads real ``train`` labels only for the bonnet mask, never ``val``.
+Inference only; reads real ``train`` labels of our 15 train cities only, for the bonnet mask (never dev, never ``val``).
 """
 
 from __future__ import annotations
@@ -32,16 +32,19 @@ import torch  # noqa: E402
 import torch.nn.functional as F  # noqa: E402
 
 from scripts.cache_teacher import MEAN, STD, load_teacher, semantic_scores  # noqa: E402
-from warp_seg.data import IGNORE, _read_png  # noqa: E402
+from warp_seg.data import IGNORE, _read_png, load_split  # noqa: E402
 from warp_seg.extra import FORMAT  # noqa: E402
 
 VOID_IDS = (1, 2, 3)  # labelIds: ego vehicle, rectification border, out of roi
 
 
-def bonnet_mask(train_zip: Path, samples: int = 200) -> np.ndarray:
-    """True where most of ``samples`` real train labels are our own car or the frame's border."""
+def bonnet_mask(train_zip: Path, cities, samples: int = 200) -> np.ndarray:
+    """True where most of ``samples`` real train labels of ``cities`` (our 15 train cities, never dev) are our own
+    car or the frame's border."""
+    keep = {f"gtFine/train/{c}/" for c in cities}
     with zipfile.ZipFile(train_zip) as z:
-        names = sorted(n for n in z.namelist() if "gtFine/train/" in n and n.endswith("_gtFine_labelIds.png"))
+        names = sorted(n for n in z.namelist() if n.endswith("_gtFine_labelIds.png")
+                       and any(k in n for k in keep))
         if not names:
             raise SystemExit(f"no train label in {train_zip}")
         names = names[:: max(1, len(names) // samples)][:samples]
@@ -65,10 +68,15 @@ def label_file(data: Path, img: Path) -> Path:
 
 @torch.inference_mode()
 def pseudo_label(scores: torch.Tensor, hw, void: torch.Tensor, min_conf: float) -> torch.Tensor:
-    """(1, 19, h, w) teacher scores -> (H, W) uint8 train ids."""
+    """(1, 19, h, w) teacher scores -> (H, W) uint8 train ids.
+
+    ``semantic_scores`` leaves out Mask2Former's "no object" class, so where the queries see none of the 19 classes
+    (bridges, trailers, other void) all 19 scores are small and their ratios mean nothing. A confident pixel scores
+    about 1 in all; the missing part, ``1 - sum``, counts as a 20th, "none" share: the best class needs ``min_conf``
+    of ``max(sum, 1)``."""
     s = F.interpolate(scores.float().clamp(min=0), size=hw, mode="bilinear", align_corners=False)[0]
     top, cls = s.max(0)
-    sure = top >= min_conf * s.sum(0).clamp(min=1e-12)
+    sure = top >= min_conf * s.sum(0).clamp(min=1.0)
     return torch.where(sure & ~void, cls, torch.full_like(cls, IGNORE)).to(torch.uint8)
 
 
@@ -80,7 +88,9 @@ def cmd_run(a, model=None) -> None:
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model = model if model is not None else load_teacher(Path(a.teacher), device)
     mean, std = (torch.tensor(v, device=device).view(1, 3, 1, 1) for v in (MEAN, STD))
-    void_np = bonnet_mask(Path(a.train_zip))
+    _record_settings(data, a.min_conf)
+    split = getattr(a, "split", None)
+    void_np = bonnet_mask(Path(a.train_zip), (load_split(split) if split else load_split())["train"])
     void = torch.from_numpy(void_np).to(device)
     print(f"[pseudo {a.shard}] {len(todo)} images, bonnet mask {100 * void_np.mean():.1f}% of the frame", flush=True)
     t0, ignored = time.time(), 0.0
@@ -101,12 +111,30 @@ def cmd_run(a, model=None) -> None:
             dst = label_file(data, p)
             dst.parent.mkdir(parents=True, exist_ok=True)
             tmp = dst.with_suffix(f".{os.getpid()}.tmp")
-            tmp.write_bytes(cv2.imencode(".png", lab)[1].tobytes())
+            ok, buf = cv2.imencode(".png", lab)
+            if not ok:
+                raise SystemExit(f"{p}: the label could not be encoded")
+            tmp.write_bytes(buf.tobytes())
             tmp.replace(dst)
             if j % 100 == 0:
                 print(f"[pseudo {a.shard}] {j + 1}/{len(todo)} {(time.time() - t0) / (j + 1):.2f} s/img, unsure "
                       f"{100 * ignored / (j + 1):.2f}% of pixels", flush=True)
     print(f"[pseudo {a.shard}] LABELS_OK", flush=True)
+
+
+def _record_settings(data: Path, min_conf: float) -> None:
+    """``DATA/labels/settings.json``: the labelling settings, the same for every shard and every resumed run."""
+    f = data / "labels" / "settings.json"
+    want = {"min_conf": float(min_conf)}
+    if f.exists():
+        have = json.loads(f.read_text())
+        if have != want:
+            raise SystemExit(f"{f}: labels were made with {have}, this run asks for {want}")
+        return
+    f.parent.mkdir(parents=True, exist_ok=True)
+    tmp = f.with_suffix(f".{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(want))
+    tmp.replace(f)
 
 
 def _counts(path: Path) -> list:
@@ -128,7 +156,8 @@ def cmd_finalize(a) -> None:
     with open(Path(a.teacher) / "model.safetensors", "rb") as f:
         for chunk in iter(lambda: f.read(1 << 24), b""):
             h.update(chunk)
-    index = {"format": FORMAT, "images": len(imgs), "weights_sha256": h.hexdigest(), "min_conf": a.min_conf,
+    settings = json.loads((data / "labels" / "settings.json").read_text())  # what `run` used, not a default
+    index = {"format": FORMAT, "images": len(imgs), "weights_sha256": h.hexdigest(), "min_conf": settings["min_conf"],
              "keys": [f"{p.parent.name}/{p.stem}" for p in imgs], "counts": counts}
     tmp = data / "index.json.tmp"
     tmp.write_text(json.dumps(index))
@@ -147,9 +176,10 @@ def main(argv=None) -> None:
         s = sub.add_parser(name)
         s.add_argument("--data", required=True)
         s.add_argument("--teacher", required=True)
-        s.add_argument("--min-conf", type=float, default=0.5)
         s.add_argument("--workers", type=int, default=4)
         if name == "run":
+            s.add_argument("--min-conf", type=float, default=0.5)
+            s.add_argument("--split", default=None, help="the train/dev split (default: the repository's)")
             s.add_argument("--train-zip", required=True)
             s.add_argument("--shard", default="0/1")
             s.add_argument("--limit", type=int, default=0)

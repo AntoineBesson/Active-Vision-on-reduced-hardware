@@ -22,8 +22,8 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-__all__ = ["TOPK", "STRIDE", "FORMAT", "encode_topk", "dense_probs", "warp_teacher", "kd_loss", "load_manifest",
-           "distill_gate", "FeatureDistiller"]
+__all__ = ["TOPK", "STRIDE", "FORMAT", "encode_topk", "dense_probs", "warp_teacher", "has_teacher", "kd_loss",
+           "load_manifest", "distill_gate", "FeatureDistiller"]
 
 NUM_CLASSES = 19
 TOPK = 4
@@ -60,8 +60,13 @@ def warp_teacher(idx: torch.Tensor, logp: torch.Tensor, theta: torch.Tensor,
     grid = F.affine_grid(theta.to(p.device, p.dtype), [*p.shape[:2], *(hw or p.shape[-2:])], align_corners=False)
     q = F.grid_sample(p, grid, mode="bilinear", padding_mode="zeros", align_corners=False)
     mass = q.sum(1, keepdim=True)
-    has = (logp.flatten(1)[:, 0] <= 0).to(mass.device)
+    has = has_teacher(logp).to(mass.device)
     return q / mass.clamp(min=_EPS), (mass[:, 0] > 1 - 1e-3) & has[:, None, None]
+
+
+def has_teacher(logp: torch.Tensor) -> torch.Tensor:
+    """(B,) True for the samples with a cached teacher; an extra image carries ``logp`` = +1 (``warp_seg.extra``)."""
+    return logp.flatten(1)[:, 0] <= 0
 
 
 class FeatureDistiller(torch.nn.Module):
@@ -115,9 +120,13 @@ class FeatureDistiller(torch.nn.Module):
 
 
 def kd_loss(logits: torch.Tensor, probs: torch.Tensor, inside: torch.Tensor, target: torch.Tensor,
-            temperature: float = 2.0, ignore: int = 255) -> torch.Tensor:
+            temperature: float = 2.0, ignore: int = 255, has: Optional[torch.Tensor] = None) -> torch.Tensor:
     """``T^2 KL(teacher_T || student_T)``, mean over the 1/4 cells inside the frame whose 16 label pixels
-    are all labelled. The student's frame logits are averaged over each cell."""
+    are all labelled. The student's frame logits are averaged over each cell.
+
+    ``has`` (B,): the samples that have a teacher. The labelled cells of the others count in the denominator too,
+    as their pixels do in the cross-entropy, so that a sample with a teacher weighs as much as in a batch where
+    every sample has one. Without ``has``, every sample is taken to have a teacher (the result is then unchanged)."""
     s = logits.shape[-2] // probs.shape[-2]
     if logits.shape[-2:] != (probs.shape[-2] * s, probs.shape[-1] * s):
         raise ValueError(f"student {tuple(logits.shape[-2:])} is not a multiple of teacher {tuple(probs.shape[-2:])}")
@@ -127,7 +136,10 @@ def kd_loss(logits: torch.Tensor, probs: torch.Tensor, inside: torch.Tensor, tar
     ls = F.log_softmax(F.avg_pool2d(logits.float(), s) / t, dim=1)
     lt = F.log_softmax(probs.clamp(min=_EPS).log() / t, dim=1)
     kl = (lt.exp() * (lt - ls)).sum(1)
-    return t * t * (kl * m).sum() / m.sum().clamp(min=1.0)
+    den = m.sum()
+    if has is not None:
+        den = den + (valid & ~has.to(valid.device)[:, None, None]).float().sum()
+    return t * t * (kl * m).sum() / den.clamp(min=1.0)
 
 
 def load_manifest(cache: Union[str, Path]) -> Dict[str, Any]:

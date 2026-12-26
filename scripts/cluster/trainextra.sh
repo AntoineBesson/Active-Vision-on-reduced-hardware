@@ -22,7 +22,8 @@ export HF_HUB_OFFLINE=1 PYTHONUNBUFFERED=1
 cd "$REPO"
 git log --oneline -1
 case "$STEP" in
-    fetch) python -m scripts.get_trainextra fetch --out "$DATA" --wait-hours 36 ;;
+    fetch) END=$(date -d "$(squeue -h -j "$SLURM_JOB_ID" -o %e)" +%s 2>/dev/null || echo 0)  # never wait past the job
+           python -m scripts.get_trainextra fetch --out "$DATA" --wait-hours 36 --deadline "$END" ;;
     label) python -m scripts.pseudo_label run --data "$DATA" --teacher "$TEACHER_DIR" \
                --train-zip "$HOME/avrh_data/cityscapes_train.zip" --shard "${SHARD:?}" ;;
     index) python -m scripts.pseudo_label finalize --data "$DATA" --teacher "$TEACHER_DIR" ;;
