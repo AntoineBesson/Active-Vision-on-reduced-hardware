@@ -674,7 +674,8 @@ the dev cities (~73), so it lacks varied data. Precedent: arXiv 2004.14960, Fast
 - Images: `leftImg8bit_trainextra` (19,998 images, 23 cities, none of them in dev, val or test), kept as JPEG quality 85 at full size
   (home space is short; 90 was planned, changed before any download).
 - Labels: the Task 6 teacher (Mask2Former Swin-L), hard classes at full size (hard beat soft in that paper); ignored where the
-  best class has < 50% of the score and on our own car's bonnet. The coarse labels of Cityscapes are not used.
+  best class scores < 0.5 (absolute, so also where the teacher finds no object) and on our own car's bonnet (mask measured on
+  the 15 training cities). The coarse labels of Cityscapes are not used.
 - Run X1 = C1-P10 (repvgg_a1, `encoder_e010.pt`, heights 512-896, teacher KD on the real frames, seed 0) plus 6 extra images in
   every batch of 8, half of them class-balanced, and 320 epochs' worth of steps instead of 160 (102,400), because there is
   ~9x more data. Two things change, so X1 does not separate "more data" from "longer".
@@ -683,3 +684,8 @@ the dev cities (~73), so it lacks varied data. Precedent: arXiv 2004.14960, Fast
   remaining levers (rest of P1, a 1/4 skip) are worth discussing. A win from X1 alone is unlikely.
 - Caveats: the teacher was trained on the dev cities (as for every distilled run here); any claim must say that extra
   Cityscapes images were used, which the baselines did not have (YOLO26 has Objects365 and COCO instead).
+- Corrected after Antoine's review of 31b7ba8, before any job: the soft-teacher loss is a mean over the 2 real frames only, so each
+  real frame would have had 4x the teacher weight it had in C1-P10. It is now scaled by 2/8: a real frame weighs in X1 what it
+  weighed in C1-P10, and the 6 extra images keep 75% of the cross-entropy. Also corrected: the confidence threshold was
+  relative and let nearly empty regions through; the bonnet mask sampled dev-city labels; download robustness.
+  The first label job prints a check on 100 real training-city frames (share kept, share right, unlabelled share ignored).

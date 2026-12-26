@@ -22,8 +22,11 @@ export HF_HUB_OFFLINE=1 PYTHONUNBUFFERED=1
 cd "$REPO"
 git log --oneline -1
 case "$STEP" in
-    fetch) python -m scripts.get_trainextra fetch --out "$DATA" --wait-hours 36 ;;
-    label) python -m scripts.pseudo_label run --data "$DATA" --teacher "$TEACHER_DIR" \
+    fetch) python -m scripts.get_trainextra fetch --out "$DATA" --wait-hours 12 ;;
+    label) if [[ "${SHARD:?}" == 0/* ]]; then  # how good these labels are on real frames, for the log
+               python -m scripts.pseudo_label check --teacher "$TEACHER_DIR" --train-zip "$HOME/avrh_data/cityscapes_train.zip"
+           fi
+           python -m scripts.pseudo_label run --data "$DATA" --teacher "$TEACHER_DIR" \
                --train-zip "$HOME/avrh_data/cityscapes_train.zip" --shard "${SHARD:?}" ;;
     index) python -m scripts.pseudo_label finalize --data "$DATA" --teacher "$TEACHER_DIR" ;;
     *) echo "unknown STEP $STEP"; exit 2 ;;

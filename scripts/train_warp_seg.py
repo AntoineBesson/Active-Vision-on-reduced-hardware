@@ -107,6 +107,8 @@ def cmd_train(a) -> None:
         from warp_seg.extra import MixedSet
 
         train_set = MixedSet(train_set, a.extra_images, cfg.extra_per_batch, cfg.batch, exclude=split["dev"])
+        if cfg.teacher and train_set.teacher_sha256 != cfg.teacher:
+            raise SystemExit("the extra images and the teacher cache were labelled by different teachers")
         print(f"[train_warp_seg] {cfg.name}: + {len(train_set.keys)} teacher-labelled images "
               f"({len(train_set.extra_cities)} cities), {cfg.extra_per_batch} in every batch of {cfg.batch}", flush=True)
     print(f"[train_warp_seg] {cfg.name}: {len(train_set)} train frames ({len(split['train'])} cities), "

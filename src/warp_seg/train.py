@@ -413,7 +413,9 @@ def run_training(cfg: TrainConfig, model: nn.Module, train_set, dev_set, out_dir
                 if cfg.lam_kd > 0:
                     probs, inside = warp_teacher(*(t.to(device, non_blocking=True) for t in teach), theta,
                                                  tuple(v // 4 for v in cfg.crop) if crops else None)
-                    kd = kd_loss(logits, probs, inside, y, cfg.kd_temp, IGNORE)
+                    # kd_loss is a mean over the frames that have a soft teacher; the cross-entropy is a mean over the
+                    # whole batch. Scaled by their share, a real frame weighs the same with and without extra images.
+                    kd = kd_loss(logits, probs, inside, y, cfg.kd_temp, IGNORE) * (1 - cfg.extra_per_batch / cfg.batch)
                     loss = loss + cfg.lam_kd * kd
                 if ft is not None:
                     loss = loss + cfg.lam_feat * ft

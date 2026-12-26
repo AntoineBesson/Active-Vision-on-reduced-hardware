@@ -6,7 +6,7 @@ each image is read out of the remote zip, re-encoded as JPEG at full size and ke
     python -m scripts.get_trainextra fetch --out ~/avrh_data/trainextra    # unattended, resumable
 
 ``login`` keeps neither the name nor the password. It writes the site's session cookies to ``~/.avrh_cityscapes_session``
-(readable by the owner only); ``fetch`` deletes that file once every image is there. ``fetch`` may be started before the
+(readable by the owner only); ``fetch`` deletes that file as soon as it has read it. ``fetch`` may be started before the
 login: it waits for the session file, and when the site ends the session it waits for a new login (``--wait-hours``,
 then exit code 3; starting it again goes on where it stopped). Files appear only when complete::
 
@@ -24,6 +24,7 @@ import os
 import sys
 import threading
 import time
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -39,7 +40,6 @@ PACKAGE_ID = 4  # leftImg8bit_trainextra.zip
 PREFIX, SUFFIX = "leftImg8bit/train_extra/", "_leftImg8bit.png"
 SESSION = Path.home() / ".avrh_cityscapes_session"
 FRAME_HW = (1024, 2048)
-LOST = "connection or session lost"
 
 
 def cmd_login(a) -> None:
@@ -79,117 +79,153 @@ def convert(png: bytes, quality: int, frame_hw=FRAME_HW) -> bytes:
     return buf.tobytes()
 
 
+def _skipped(path: Path) -> set:
+    return {json.loads(s)["member"] for s in path.read_text().splitlines()} if path.exists() else set()
+
+
+def _members(open_zip, sessions: list) -> list:
+    """The package's images, or [] when no session opens it (one may be dead while another works)."""
+    for i, cookies in enumerate(sessions):
+        try:
+            with open_zip(cookies) as z:
+                return sorted(n for n in z.namelist() if n.startswith(PREFIX) and n.endswith(SUFFIX))
+        except Exception as e:
+            print(f"[trainextra] session {i + 1}/{len(sessions)} cannot open the package: {type(e).__name__}", flush=True)
+    return []
+
+
 def fetch(open_zip, sessions: list, out: Path, quality: int = 85, max_gb: float = 8.5, limit: int = 0,
-          retries: int = 9, wait_s: float = 20.0, frame_hw=FRAME_HW) -> bool:
-    """Every member of the remote zip into ``out`` with one thread per session. True when all are there,
-    False when the connection or the session was lost; ``SystemExit`` for what a new login cannot repair."""
+          retries: int = 6, wait_s: float = 20.0, frame_hw=FRAME_HW, project_after: int = 300) -> bool:
+    """Every member of the remote zip into ``out`` with one thread per session. True when all are there, False when a new
+    login is needed; ``SystemExit(4)`` for what a login cannot repair (disk, size limit, a bug).
+
+    A session that fails ``retries`` times in a row retires and gives its image back; the others go on. After
+    ``project_after`` images the final size is projected, so that a run that cannot fit stops early."""
     out.mkdir(parents=True, exist_ok=True)
     skipped = out / "skipped.jsonl"
-    with open_zip(sessions[0]) as z:
-        members = sorted(n for n in z.namelist() if n.startswith(PREFIX) and n.endswith(SUFFIX))
+    members = _members(open_zip, sessions)
     if not members:
-        raise SystemExit(f"no member under {PREFIX!r}")
+        return False
     members = members[:limit] if limit else members
-    bad = {json.loads(s)["member"] for s in skipped.read_text().splitlines()} if skipped.exists() else set()
-    todo = [m for m in members if m not in bad and not target(out, m).exists()]
-    size = sum(f.stat().st_size for f in (out / "images").glob("*/*.jpg"))
-    print(f"[trainextra] {len(members)} images, {len(todo)} to fetch, {size / 1e9:.2f} GB so far", flush=True)
-    lock, state, t0 = threading.Lock(), {"next": 0, "done": 0, "size": size, "stop": ""}, time.time()
+    bad = _skipped(skipped)
+    todo = deque(m for m in members if m not in bad and not target(out, m).exists())
+    n_todo, have = len(todo), [f.stat().st_size for f in (out / "images").glob("*/*.jpg")]
+    print(f"[trainextra] {len(members)} images, {n_todo} to fetch, {sum(have) / 1e9:.2f} GB so far", flush=True)
+    lock, t0 = threading.Lock(), time.time()
+    state = {"done": 0, "size": sum(have), "stop": ""}
+
+    def skip(m: str, why: str) -> None:
+        with lock, open(skipped, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"member": m, "why": why}) + "\n")
+
+    def store(m: str, jpg: bytes) -> None:
+        dst = target(out, m)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dst.with_suffix(f".{os.getpid()}.tmp")
+        tmp.write_bytes(jpg)
+        tmp.replace(dst)
+        with lock:
+            state["done"] += 1
+            state["size"] += len(jpg)
+            n = len(have) + state["done"]
+            total = state["size"] / n * len(members)
+            if state["size"] > max_gb * 1e9 or (state["done"] == project_after and total > max_gb * 1e9):
+                state["stop"] = state["stop"] or f"{total / 1e9:.1f} GB expected in all, the limit is {max_gb} GB"
+            if state["done"] % 200 == 0:
+                rate = state["done"] / max(1e-6, time.time() - t0)
+                print(f"[trainextra] {state['done']}/{n_todo}, {state['size'] / 1e9:.2f} GB of ~{total / 1e9:.1f}, "
+                      f"{(n_todo - state['done']) / rate / 3600:.1f} h left", flush=True)
 
     def worker(cookies) -> None:
-        z, m, fails = None, None, 0
+        z, fails, corrupt = None, 0, 0
         try:
             while True:
-                if m is None:
-                    with lock:
-                        if state["stop"] or state["next"] >= len(todo):
-                            return
-                        m = todo[state["next"]]
-                        state["next"] += 1
-                try:
-                    z = z or open_zip(cookies)
-                    data = z.read(m)  # remotezip checks the CRC
-                except Exception as e:  # network, or the site ended the session
-                    z, fails = None, fails + 1
-                    print(f"[trainextra] {type(e).__name__} on {m} (try {fails}/{retries})", flush=True)
-                    if fails >= retries:
-                        with lock:
-                            state["stop"] = state["stop"] or LOST
+                with lock:
+                    if state["stop"] or not todo:
                         return
-                    time.sleep(wait_s * fails)
+                    m = todo.popleft()
+                while True:
+                    try:
+                        z = z or open_zip(cookies)
+                        data = z.read(m)  # remotezip checks the CRC
+                        fails = corrupt = 0
+                        break
+                    except Exception as e:  # network, or the site ended this session
+                        corrupt += z is not None and "CRC" in str(e)
+                        if z is not None:
+                            z.close()
+                        z, fails, data = None, fails + 1, None
+                        print(f"[trainextra] {type(e).__name__} on {m} (try {fails}/{retries})", flush=True)
+                        if corrupt >= 3:  # the image itself is damaged on the site
+                            fails = corrupt = 0
+                            break
+                        if fails >= retries:
+                            with lock:
+                                todo.append(m)
+                            print("[trainextra] one session retires", flush=True)
+                            return
+                        time.sleep(wait_s * fails)
+                if data is None:
+                    skip(m, "damaged")
                     continue
-                fails = 0
                 try:
                     jpg = convert(data, quality, frame_hw)
                 except ValueError as e:
-                    with lock, open(skipped, "a", encoding="utf-8") as f:
-                        f.write(json.dumps({"member": m, "why": str(e)}) + "\n")
-                    m = None
+                    skip(m, str(e))
                     continue
-                dst = target(out, m)
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                tmp = dst.with_suffix(f".{os.getpid()}.tmp")
-                tmp.write_bytes(jpg)
-                tmp.replace(dst)
-                m = None
-                with lock:
-                    state["done"] += 1
-                    state["size"] += len(jpg)
-                    if state["size"] > max_gb * 1e9:
-                        state["stop"] = state["stop"] or f"over the {max_gb} GB limit"
-                    if state["done"] % 200 == 0:
-                        rate = state["done"] / (time.time() - t0)
-                        print(f"[trainextra] {state['done']}/{len(todo)}, {state['size'] / 1e9:.2f} GB, "
-                              f"{(len(todo) - state['done']) / rate / 3600:.1f} h left", flush=True)
+                store(m, jpg)
         except BaseException as e:  # disk full, a bug: stop the others too instead of losing one thread silently
             with lock:
                 state["stop"] = state["stop"] or f"{type(e).__name__}: {e}"
+        finally:
+            if z is not None:
+                z.close()
 
     with ThreadPoolExecutor(len(sessions)) as pool:
         list(pool.map(worker, sessions))
-    bad = {json.loads(s)["member"] for s in skipped.read_text().splitlines()} if skipped.exists() else set()
+    bad = _skipped(skipped)
     left = [m for m in members if m not in bad and not target(out, m).exists()]
-    if left:
+    if state["stop"]:
         print(f"[trainextra] STOPPED: {state['stop']}; {len(left)} images left", flush=True)
-        if state["stop"] != LOST:
-            raise SystemExit(4)
+        raise SystemExit(4)
+    if left:
+        print(f"[trainextra] every session is lost; {len(left)} images left", flush=True)
         return False
-    keys = sorted(f"{p.parent.name}/{p.stem}" for p in (out / "images").glob("*/*.jpg"))
-    (out / "images.json").write_text(json.dumps({"images": len(keys), "skipped": sorted(bad), "jpeg_quality": quality,
-                                                 "bytes": state["size"], "complete": not limit}, indent=1))
-    print(f"[trainextra] FETCH_OK: {len(keys)} images, {len(bad)} skipped, {state['size'] / 1e9:.2f} GB", flush=True)
+    n = len(list((out / "images").glob("*/*.jpg")))
+    tmp = out / "images.json.tmp"
+    tmp.write_text(json.dumps({"images": n, "skipped": sorted(bad), "jpeg_quality": quality, "bytes": state["size"],
+                               "complete": not limit}, indent=1))
+    tmp.replace(out / "images.json")
+    print(f"[trainextra] FETCH_OK: {n} images, {len(bad)} skipped, {state['size'] / 1e9:.2f} GB", flush=True)
     return True
 
 
-def wait_for_login(session: Path, used: int, hours: float, poll_s: float = 15.0) -> int:
-    """The modification time of a session file other than the one ``used`` up; exit code 3 after ``hours``."""
+def take_login(session: Path, hours: float, poll_s: float = 15.0) -> list:
+    """Wait for the session file, read it and delete it at once, so that no session stays on the shared disk.
+    Exit code 3 when none comes within ``hours``."""
     end, told = time.time() + hours * 3600, False
-    while not session.exists() or session.stat().st_mtime_ns == used:
+    while not session.exists():
         if time.time() >= end:
-            print("[trainextra] no login: run `python -m scripts.get_trainextra login`, then start this again")
+            print("[trainextra] no login: start this again, then run scripts/cluster/trainextra_login.sh")
             sys.exit(3)
         if not told:
             print("[trainextra] WAITING_FOR_LOGIN (scripts/cluster/trainextra_login.sh)", flush=True)
             told = True
         time.sleep(min(poll_s, max(0.0, end - time.time())))
-    return session.stat().st_mtime_ns
+    text = session.read_text()
+    session.unlink()
+    return json.loads(text)
 
 
-def cmd_fetch(a, open_zip=None, **kw) -> None:
+def cmd_fetch(a, open_zip=None, poll_s: float = 15.0, **kw) -> None:
     if open_zip is None:
         from remotezip import RemoteZip
 
         open_zip = lambda c: RemoteZip(PACKAGE_URL.format(PACKAGE_ID), cookies=c)  # noqa: E731
-    session, used, ok = Path(a.session), 0, False
-    while not ok:
-        used = wait_for_login(session, used, a.wait_hours)
-        try:
-            ok = fetch(open_zip, json.loads(session.read_text()), Path(a.out).expanduser(), a.quality, a.max_gb, a.limit,
-                       **kw)
-        except Exception as e:  # the very first read of the zip failed
-            print(f"[trainextra] cannot open the package ({type(e).__name__}): a new login is needed", flush=True)
-    if not a.limit:
-        session.unlink()
+    # only a lost session leads to a new wait; every other error ends the job
+    while not fetch(open_zip, take_login(Path(a.session), a.wait_hours, poll_s), Path(a.out).expanduser(), a.quality,
+                    a.max_gb, a.limit, **kw):
+        pass
 
 
 def main(argv=None) -> None:
