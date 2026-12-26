@@ -647,3 +647,6 @@ steps; C1's settings plus `--encoder-weights .../P1/encoder_e010.pt`). Dev mIoU,
 +1.48 at 640 over C1, under the 74.87 bar by 1.08. Lowest classes at 640: truck 37.7, pole 55.3, wall 58.1, bus 60.8.
 P1 continues (epoch 17 at 14:00 on 26 Dec, heldout cosine 0.630; 419-430 images/s in epochs 16-17 while C1-P10 shared
 the node, 461 before).
+P1 stopped on the owner's request at 14:06 on 26 Dec: 1186738 cancelled after 15.6 h (17 epochs done; `last.pt` saved
+at the end of epoch 17), resume job 1186739 cancelled before it started. Kept: all of `~/avrh_results/warp_seg/pretrain/P1`
+(`encoder_e010.pt`, `last.pt`, `log.jsonl`, `speed.txt`) and `~/avrh_data/pretrain288`.
