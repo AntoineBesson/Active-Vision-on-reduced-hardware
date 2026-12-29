@@ -731,3 +731,15 @@ convolutional run so far, and the first one that gets better up to 896 (C1-P10 w
 Next, for information and written before it is run: `diagnose_run.sh` on X1 (P100, no training). If X1 still fits the training
 frames far better than dev (C1 at 640: 85.6 against 72.3), generalisation is still the limit and the rest of P1 is the lever;
 if both have come close, the network itself is the limit and the 1/4 skip (T4 timing first) is the lever.
+### X1 diagnosis, 2026-12-29 (1201629, P100 node47, 4.6 min; ws24 b1d4977)
+FP32. Train is 200 frames of the 15 train cities; dev_rebn re-estimates BatchNorm on 200 frames.
+
+| height | dev | dev_rebn | train | dev_eval (bf16) |
+|---|---|---|---|---|
+| 640 | 76.23 | 76.96 | 84.14 | 76.30 |
+| 896 | 77.46 | 77.18 | 85.68 | 77.48 |
+
+- Train minus dev at 640: 7.9 (C2: 13.0). The extra images narrowed the gap mostly by raising dev; train fell 1.6.
+- Losses (first / middle / last 10 epochs): seg 0.313 / 0.091 / 0.075, kd 0.248 / 0.049 / 0.037.
+- Largest dev/train gaps at 640: truck 44.1/85.9, bus 73.3/93.0, wall 59.7/78.9, motorcycle 64.1/82.0, terrain 68.6/82.1.
+- Files: `diagnosis/X1.json`, `diagnosis/X1_dev_eval.json`.
