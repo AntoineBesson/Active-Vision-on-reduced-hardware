@@ -780,3 +780,12 @@ and C2 only; X1 and C1-P10 are not read. File: `diagnosis/dev_calibration.json`.
 - Most of the gap comes from truck, and for the conv nets also from bus: dev has few of them, and the conv nets miss them
   on dev.
 - Fence, rider and traffic light go the other way (lower on val).
+
+**Rule applied to X1 (X1 itself not read on val).** C1's and C2's offsets differ by 0.79 at 640 and 0.22 at 896 (limit 1.5), so the
+calibration is usable. Mean offset +2.86 and +4.60: expected val of X1 = 79.2 at 640 (stop 78.1) and 82.1 at 896 (stop 79.7).
+Verdict by the rule: the conv net line goes on. No gate is changed and nothing is won.
+**The two expected values are too high, seen after the result.** Applied class by class, the same offsets put X1's bus at 102 (640) and
+108 (896) and its train at 105 (896): C1 and C2 had far more to regain on large vehicles than X1. Three other readings, all post hoc:
+large vehicles (truck, bus, train) set to the better val score of C1/C2: 77.0 / 78.2; set to the better of those and the ViT: 77.9 / 79.7;
+the ViT's offset for every class: 76.6 / 78.5. Realistic range: 76.6-77.9 at 640, 78.2-79.7 at 896, so at or under the stops and
+roughly 1.5-3 (640) and 1-2.5 (896) under the wins.
