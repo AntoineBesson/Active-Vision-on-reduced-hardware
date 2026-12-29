@@ -743,3 +743,22 @@ FP32. Train is 200 frames of the 15 train cities; dev_rebn re-estimates BatchNor
 - Losses (first / middle / last 10 epochs): seg 0.313 / 0.091 / 0.075, kd 0.248 / 0.049 / 0.037.
 - Largest dev/train gaps at 640: truck 44.1/85.9, bus 73.3/93.0, wall 59.7/78.9, motorcycle 64.1/82.0, terrain 68.6/82.1.
 - Files: `diagnosis/X1.json`, `diagnosis/X1_dev_eval.json`.
+
+### What the X1 diagnosis says, 2026-12-29
+By the rule above the result is mixed. X1's train-dev gap (7.9 at 640) is now smaller than U-Distill's (8.8 at 512), and it no longer
+fits the training frames as well (84.1 against 88.3). At 896 its thin classes match U-Distill's at 512 on dev; what is left is
+truck, bus and train. At 640 it lacks on both sides (1.5 points in thin and small classes, 1.7 in rare large ones), so a 1/4 skip that
+brought those classes to the ViT's level would give ~77.8, still under the stop value, and it would bring nothing at 896.
+
+An observation made after the result, so it changes no gate: truck scores 43-52 on dev for X1 and for the ViT, but 84-87 on val for
+YOLO26s and SCTNet-B. Without truck, X1 at 896 has 79.4 on dev, YOLO26s at 1024 has 80.6 on val. Our gates compare dev
+scores with val scores, and that yardstick has never been checked.
+
+## Dev calibration (written before it is run; waits for Antoine, it reads val)
+`scripts/calibrate_dev.py` scores three RETIRED networks once on official val: U-Distill (512, 768), C1 and C2 (640, 896). X1 and
+C1-P10 are refused by the code; the candidate's val read stays Gate 3. Offset = mean of val - dev over C1 and C2 at each height
+(U-Distill for information). X1's expected val score = its dev score + offset.
+- Expected val < 78.1 at 640 and < 79.7 at 896: the conv net line stops (recommendation).
+- At or over one of them: it goes on, and the next lever is chosen at that point. The win values stay 79.4 and 80.8.
+- If C1's and C2's offsets differ by more than 1.5 at the same height, the calibration is too noisy to use: gates stay as they are.
+- Limits: two networks of the same family, one seed each; C1 is weaker than X1 on exactly the classes in question.
