@@ -724,3 +724,10 @@ Dev mIoU, C1-P10 in brackets:
 - Against C1-P10: +2.5 at 640 and +4.3 at 896. Two things changed at once: the extra data, and twice the steps.
 - At 640 per class (C1-P10 in brackets): bus 73.8 (60.8), train 89.5 (79.6), truck 44.4 (37.7), terrain 68.8 (62.4),
   pole 56.7 (55.3).
+
+### X1 verdict, 2026-12-29
+Gate 2 is failed at both points: 76.30 at 640 (stop < 78.1, win 79.4) and 77.48 at 896 (stop < 79.7, win 80.8), one seed. The best
+convolutional run so far, and the first one that gets better up to 896 (C1-P10 was best at 512). Still 3.1 and 3.3 under the wins.
+Next, for information and written before it is run: `diagnose_run.sh` on X1 (P100, no training). If X1 still fits the training
+frames far better than dev (C1 at 640: 85.6 against 72.3), generalisation is still the limit and the rest of P1 is the lever;
+if both have come close, the network itself is the limit and the 1/4 skip (T4 timing first) is the lever.
