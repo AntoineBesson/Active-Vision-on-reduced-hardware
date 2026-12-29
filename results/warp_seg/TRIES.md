@@ -837,3 +837,13 @@ Base network (X1's), PyTorch / TensorRT ms:
 - By height (PyTorch), 704 is cheap for its size (11.67 ms, against 13.88 at 736).
 
 (In the T4 profile table made on the laptop, TensorRT "other" 0.72-0.75 ms is almost all the arg-max: it belongs to the output step.)
+
+## P1 resumed, then X2 (submitted 29 Dec 2026, 21:50 CET)
+
+- Checks before submitting:
+  - last.pt holds epoch 17, step 46342, with P1's config (read by CPU job 1202729).
+  - check_submitted holds 1187799 (C1-P10), so C1-P10 is not submitted again.
+  - Home uses 96.6 GB (90.0 GiB): 3.35 GB free if the cap is 100 GB, 10 GiB if it is 100 GiB.
+- 1202734, P1: from ~/avrh-ws23 at c3e742c, same variables as 1186738. It resumes after epoch 17, with 33 epochs (about 30 h) left.
+- 1202735: P1 resume, afterany:1202734.
+- 1202736, X2: afterok:1202735, from ~/avrh-ws24 at 70deb6a. It uses X1's variables except NAME=X2 and --encoder-weights P1/encoder_e050.pt. It scores dev only, no official val.
