@@ -691,3 +691,36 @@ the dev cities (~73), so it lacks varied data. Precedent: arXiv 2004.14960, Fast
   The first label job prints a check on 100 real training-city frames (share kept, share right, unlabelled share ignored).
 - The same review was also fixed in parallel in a1f17a8 (54 tests passed on the cluster, CPU job 1188935). The merge keeps one
   version of the code, d4fe400's, so that the teacher loss is not scaled twice; X1 runs from the merge, not from a1f17a8.
+
+## X1 run, 2026-12-26/27 (clone ~/avrh-ws24 at e12h1n b1d4977)
+Chain, each step `afterok` on the one before with `--kill-on-invalid-dep=yes`. xt-fetch went to cpu-high, the earliest
+of three `--test-only` start estimates: CPU 01:27 next day, cpu-high 14:48, P100 15:34.
+
+**Fetch, labels and index**
+- xt-fetch (1188956, nodecpu01): 41 min, after the owner's login.
+  - First size estimate ~5.2 GB; FETCH_OK: 19,997 images, 1 skipped, 4.73 GB.
+- xt-label0-2 (1188957-59, P100 node18/19): 1.75 h each, 0.94 s/img, 6.3% of pixels unsure.
+  - CHECK on real frames, min_conf 0.5: kept 99.17% of labelled pixels, 98.38% of kept right, 86.95% of unlabelled
+    pixels ignored, 6.48% unlabelled outside the bonnet.
+- xt-index (1188960): 19,997 images, 11.74% ignored.
+  - Class shares (%): road 37.2, sidewalk 5.8, building 19.9, wall 0.7, fence 1.1, pole 1.2, light 0.16, sign 0.58,
+    vegetation 18.2, terrain 1.8, sky 5.0, person 0.38, rider 0.06, car 7.2, truck 0.15, bus 0.18, train 0.11,
+    motorcycle 0.04, bicycle 0.17.
+  - Images with >= 2,000 pixels: truck 1,237, bus 1,023, train 705, motorcycle 1,047.
+
+**Training**
+- X1-smoke (1188961, nodemm01): 300 steps in 89 s, data_wait_s 0.89 of elapsed_s 88.7 (1%), peak 10.7 GiB.
+- X1 (1188962, nodemm01): COMPLETED, 102,400 steps in 8.8 h, ~97 s per epoch of which ~1 s waiting for data.
+Dev mIoU, C1-P10 in brackets:
+
+| height | 512 | 640 | 768 | 896 | 1024 |
+|---|---|---|---|---|---|
+| X1 | 75.40 | 76.30 | 77.44 | 77.48 | 75.23 |
+| C1-P10 | (73.82) | (73.79) | (73.59) | (73.14) | (70.87) |
+
+**Reading** (pre-registered rule above)
+- 640: 76.30 is in the 76.0-78.1 band, so Gate 2 still fails (stop < 78.1). The remaining levers are worth discussing.
+- 896: 77.48, under its stop value of 79.7.
+- Against C1-P10: +2.5 at 640 and +4.3 at 896. Two things changed at once: the extra data, and twice the steps.
+- At 640 per class (C1-P10 in brackets): bus 73.8 (60.8), train 89.5 (79.6), truck 44.4 (37.7), terrain 68.8 (62.4),
+  pole 56.7 (55.3).
