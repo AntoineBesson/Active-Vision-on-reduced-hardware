@@ -215,6 +215,8 @@ def part_of(layer: str) -> str:
     """The part a TensorRT layer belongs to: the first part named in it (fused layers keep all their names)."""
     if "Reformat" in layer.split("+")[0]:
         return "reformat"
+    if "Topk" in layer:  # TensorRT's name for the arg-max over the 19 classes
+        return "output"
     hit = re.search(r"/(" + "|".join(PARTS) + r")/", layer)
     return hit.group(1) if hit else "other"
 

@@ -1,0 +1,83 @@
+PyTorch parts at 640 (total 10.54 ms)
+  resize       0.44 ms   4.2%
+  norm         0.11 ms   1.1%
+  stem         0.81 ms   7.7%
+  stage0       1.30 ms  12.3%
+  stage1       1.22 ms  11.5%
+  stage2       3.90 ms  37.0%
+  stage3       0.52 ms   5.0%
+  context      0.16 ms   1.6%
+  dec16        0.21 ms   1.9%
+  dec8         0.44 ms   4.2%
+  cls          0.14 ms   1.4%
+  output       1.28 ms  12.1%
+TensorRT parts at 640 (total 6.61 ms with the resize; layers timed one by one)
+  resize       0.49 ms
+  norm         0.06 ms
+  stem         0.17 ms
+  stage0       0.42 ms
+  stage1       0.54 ms
+  stage2       2.36 ms
+  stage3       0.18 ms
+  context      0.14 ms
+  dec16        0.10 ms
+  dec8         0.22 ms
+  cls          0.02 ms
+  output       1.70 ms
+  reformat     0.08 ms
+  other        0.07 ms
+PyTorch parts at 896 (total 18.13 ms)
+  resize       0.71 ms   3.9%
+  norm         0.20 ms   1.1%
+  stem         1.73 ms   9.6%
+  stage0       2.48 ms  13.7%
+  stage1       2.36 ms  13.0%
+  stage2       6.86 ms  37.8%
+  stage3       0.78 ms   4.3%
+  context      0.36 ms   2.0%
+  dec16        0.19 ms   1.1%
+  dec8         1.02 ms   5.7%
+  cls          0.06 ms   0.3%
+  output       1.37 ms   7.6%
+TensorRT parts at 896 (total 10.47 ms with the resize; layers timed one by one)
+  resize       0.81 ms
+  norm         0.11 ms
+  stem         0.34 ms
+  stage0       0.86 ms
+  stage1       0.98 ms
+  stage2       4.04 ms
+  stage3       0.38 ms
+  context      0.21 ms
+  dec16        0.19 ms
+  dec8         0.41 ms
+  cls          0.05 ms
+  output       1.85 ms
+  reformat     0.13 ms
+  other        0.07 ms
+Variants, PyTorch / TensorRT ms (change against base)
+  640 base      10.52 (+0.00)    6.61 (+0.00)  the trained network (X1)
+  640 last512   10.34 (-0.18)    6.39 (-0.22)  last encoder stage with 512 channels instead of 1280
+  640 last256   10.44 (-0.08)    6.42 (-0.19)  last encoder stage with 256 channels instead of 1280
+  640 dec96     10.52 (+0.01)    6.49 (-0.12)  decoder width 96
+  640 halfout    9.86 (-0.65)    5.39 (-1.22)  classes chosen at 512x1024, labels doubled
+  640 skip4     11.76 (+1.24)    7.05 (+0.44)  extra 1/4 branch, 64 channels, prediction at 1/4
+  896 base      17.73 (+0.00)   10.47 (+0.00)  the trained network (X1)
+  896 last512   17.33 (-0.40)   10.23 (-0.24)  last encoder stage with 512 channels instead of 1280
+  896 last256   17.18 (-0.55)   10.04 (-0.43)  last encoder stage with 256 channels instead of 1280
+  896 dec96     17.48 (-0.25)   10.34 (-0.13)  decoder width 96
+  896 halfout   17.05 (-0.68)    9.33 (-1.14)  classes chosen at 512x1024, labels doubled
+  896 skip4     19.76 (+2.03)   11.53 (+1.06)  extra 1/4 branch, 64 channels, prediction at 1/4
+Whole network by height, PyTorch: ms, ms per megapixel of input
+    576   8.93  13.46
+    608   9.74  13.17
+    640  10.62  12.97
+    672  11.42  12.64
+    704  11.67  11.77
+    736  13.88  12.81
+    768  15.18  12.87
+    800  15.36  12.00
+    832  16.27  11.75
+    864  16.93  11.34
+    896  17.65  10.99
+    928  18.78  10.90
+    960  19.92  10.81

@@ -789,3 +789,20 @@ Verdict by the rule: the conv net line goes on. No gate is changed and nothing i
 large vehicles (truck, bus, train) set to the better val score of C1/C2: 77.0 / 78.2; set to the better of those and the ViT: 77.9 / 79.7;
 the ViT's offset for every class: 76.6 / 78.5. Realistic range: 76.6-77.9 at 640, 78.2-79.7 at 896, so at or under the stops and
 roughly 1.5-3 (640) and 1-2.5 (896) under the wins.
+
+## T4 profile of the network (session prof-s1, 2026-12-29; `convnet_profile/SUMMARY.txt`)
+Random weights, trained shape, PyTorch FP16 with CUDA graphs and TensorRT FP16, heat-corrected with PIDNet-S.
+- No waste found. BatchNorm costs nothing (merged). PyTorch at 640 / 896: encoder 74 / 78%, full-size input + output 17 / 13%, rest
+  (context, decoder, classes) 9%. In TensorRT the input + output is 34 / 27% (enlarging the class maps 1.0-1.1 ms, arg-max 0.6-0.7 ms).
+- Input and output are paid by the baselines too: choosing the class at half size saves 0.7 ms PyTorch / 1.1-1.2 ms TensorRT, but would
+  have to be given to every model. Not a relative gain.
+- Last encoder stage at 512 channels: -0.2 / -0.4 ms PyTorch (640 / 896). Decoder width 96: 0.0 / -0.25 ms. Small.
+- 1/4 skip: +1.2 / +2.0 ms PyTorch: 11.8 and 19.8 ms, over both bars (11.3, 18.1). Ruled out in this form.
+- One more stage-2 layer (1/16) costs ~0.28 / 0.49 ms PyTorch, 0.17 / 0.29 TensorRT: room for 2-3 layers at 640, none to one at 896.
+- Heights: 704 costs 11.67 ms, 736 already 13.88. 704 is the best size near bar A, but is 0.37 ms over it.
+### Next run, written before it is launched (waits for Antoine)
+P1 resumed from `last.pt` (epoch 17) to epoch 50, then X2 = X1 with `encoder_e050.pt` instead of `encoder_e010.pt`, nothing else changed.
+Reason: free on the T4, and at epoch 10 the learning rate was still ~93% of its peak, so those weights were far from settled.
+- Gates unchanged (dev, 640 / 896): win 79.4 / 80.8, stop < 78.1 / < 79.7. The calibration informs the discussion, not the gates.
+- X2 - X1 >= +1.0 at 640 or at 896: longer pretraining pays, X2 replaces X1. Under +1.0 at both: this network is at its limit with
+  this recipe, and the next step is another network shape, not more training. One seed each, so smaller differences say nothing.
