@@ -724,3 +724,16 @@ Dev mIoU, C1-P10 in brackets:
 - Against C1-P10: +2.5 at 640 and +4.3 at 896. Two things changed at once: the extra data, and twice the steps.
 - At 640 per class (C1-P10 in brackets): bus 73.8 (60.8), train 89.5 (79.6), truck 44.4 (37.7), terrain 68.8 (62.4),
   pole 56.7 (55.3).
+
+### X1 diagnosis, 2026-12-29 (1201629, P100 node47, 4.6 min; ws24 b1d4977)
+FP32. Train is 200 frames of the 15 train cities; dev_rebn re-estimates BatchNorm on 200 frames.
+
+| height | dev | dev_rebn | train | dev_eval (bf16) |
+|---|---|---|---|---|
+| 640 | 76.23 | 76.96 | 84.14 | 76.30 |
+| 896 | 77.46 | 77.18 | 85.68 | 77.48 |
+
+- Train minus dev at 640: 7.9 (C2: 13.0). The extra images narrowed the gap mostly by raising dev; train fell 1.6.
+- Losses (first / middle / last 10 epochs): seg 0.313 / 0.091 / 0.075, kd 0.248 / 0.049 / 0.037.
+- Largest dev/train gaps at 640: truck 44.1/85.9, bus 73.3/93.0, wall 59.7/78.9, motorcycle 64.1/82.0, terrain 68.6/82.1.
+- Files: `diagnosis/X1.json`, `diagnosis/X1_dev_eval.json`.
