@@ -790,7 +790,7 @@ large vehicles (truck, bus, train) set to the better val score of C1/C2: 77.0 / 
 the ViT's offset for every class: 76.6 / 78.5. Realistic range: 76.6-77.9 at 640, 78.2-79.7 at 896, so at or under the stops and
 roughly 1.5-3 (640) and 1-2.5 (896) under the wins.
 
-## T4 profile of the network (session prof-s1, 2026-12-29; `convnet_profile/SUMMARY.txt`)
+## T4 profile of the network (session prof-s1, 2026-12-29; `convnet_profile/prof-s1/report.txt`)
 Random weights, trained shape, PyTorch FP16 with CUDA graphs and TensorRT FP16, heat-corrected with PIDNet-S.
 - No waste found. BatchNorm costs nothing (merged). PyTorch at 640 / 896: encoder 74 / 78%, full-size input + output 17 / 13%, rest
   (context, decoder, classes) 9%. In TensorRT the input + output is 34 / 27% (enlarging the class maps 1.0-1.1 ms, arg-max 0.6-0.7 ms).
@@ -806,3 +806,34 @@ Reason: free on the T4, and at epoch 10 the learning rate was still ~93% of its 
 - Gates unchanged (dev, 640 / 896): win 79.4 / 80.8, stop < 78.1 / < 79.7. The calibration informs the discussion, not the gates.
 - X2 - X1 >= +1.0 at 640 or at 896: longer pretraining pays, X2 replaces X1. Under +1.0 at both: this network is at its limit with
   this recipe, and the next step is another network shape, not more training. One seed each, so smaller differences say nothing.
+## T4 profile of the conv network, session prof-s1, 2026-12-29
+The notebook `notebooks/convnet_profile_colab.ipynb` (e8e7ed5) ran on Colab T4, with Antoine running it. The JSON files
+come from Drive `avrh_convnet_profile/prof-s1` and are in `convnet_profile/prof-s1/`, with `report.txt` (output of
+`--report`).
+
+Base network (X1's), PyTorch / TensorRT ms:
+
+| part | 640 | 896 |
+|---|---|---|
+| total | 10.54 / 6.61 | 18.13 / 10.47 |
+| input resize and norm | 0.55 / 0.55 | 0.91 / 0.92 |
+| stem and stages 0-1 | 3.33 / 1.13 | 6.57 / 2.18 |
+| stage 2 (1/16) | 3.90 / 2.36 | 6.86 / 4.04 |
+| stage 3 and context | 0.68 / 0.32 | 1.14 / 0.59 |
+| decoder and cls | 0.79 / 0.34 | 1.27 / 0.65 |
+| output: upsample to 1024x2048 and argmax | 1.28 / 1.06 | 1.37 / 1.16 |
+
+- TensorRT also lists 0.72-0.75 ms as "other" (not tied to a part).
+- Variants against base, PyTorch / TensorRT ms:
+
+| variant | 640 | 896 |
+|---|---|---|
+| halfout | -0.65 / -1.22 | -0.68 / -1.14 |
+| last512 | -0.18 / -0.22 | -0.40 / -0.24 |
+| last256 | -0.08 / -0.19 | -0.55 / -0.43 |
+| dec96 | +0.01 / -0.12 | -0.25 / -0.13 |
+| skip4 | +1.24 / +0.44 | +2.03 / +1.06 |
+
+- By height (PyTorch), 704 is cheap for its size (11.67 ms, against 13.88 at 736).
+
+(In the T4 profile table made on the laptop, TensorRT "other" 0.72-0.75 ms is almost all the arg-max: it belongs to the output step.)
