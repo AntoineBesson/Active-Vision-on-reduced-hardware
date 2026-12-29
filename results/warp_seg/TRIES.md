@@ -762,3 +762,21 @@ C1-P10 are refused by the code; the candidate's val read stays Gate 3. Offset = 
 - At or over one of them: it goes on, and the next lever is chosen at that point. The win values stay 79.4 and 80.8.
 - If C1's and C2's offsets differ by more than 1.5 at the same height, the calibration is too noisy to use: gates stay as they are.
 - Limits: two networks of the same family, one seed each; C1 is weaker than X1 on exactly the classes in question.
+
+### Dev calibration on official val, 2026-12-29 (1201876, P100 node46, 5.3 min; ws24 70deb6a)
+Antoine approved one read of official val (frankfurt, lindau, munster; 500 frames) with the retired runs U-Distill, C1
+and C2 only; X1 and C1-P10 are not read. File: `diagnosis/dev_calibration.json`.
+
+| run | height | val | dev | val - dev | truck val / dev | bus val / dev | val - dev without truck |
+|---|---|---|---|---|---|---|---|
+| U-Distill | 512 | 79.82 | 79.53 | +0.29 | 81.3 / 51.9 | 90.8 / 89.2 | -1.33 |
+| U-Distill | 768 | 81.86 | 80.82 | +1.04 | 84.0 / 53.3 | 92.0 / 89.8 | -0.61 |
+| C1 | 640 | 75.56 | 72.31 | +3.25 | 82.4 / 40.5 | 85.2 / 51.9 | +1.10 |
+| C1 | 896 | 76.43 | 71.94 | +4.49 | 69.9 / 24.0 | 84.4 / 47.6 | +2.18 |
+| C2 | 640 | 75.33 | 72.87 | +2.46 | 76.5 / 32.7 | 81.4 / 58.1 | +0.16 |
+| C2 | 896 | 76.06 | 71.35 | +4.71 | 70.4 / 19.4 | 79.8 / 47.9 | +2.14 |
+
+- Val is higher than dev in every row, by +0.3 to +4.7. The conv nets gain more than the ViT network, and more at 896.
+- Most of the gap comes from truck, and for the conv nets also from bus: dev has few of them, and the conv nets miss them
+  on dev.
+- Fence, rider and traffic light go the other way (lower on val).
