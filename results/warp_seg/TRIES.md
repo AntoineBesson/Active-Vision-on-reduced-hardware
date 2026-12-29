@@ -789,3 +789,33 @@ Verdict by the rule: the conv net line goes on. No gate is changed and nothing i
 large vehicles (truck, bus, train) set to the better val score of C1/C2: 77.0 / 78.2; set to the better of those and the ViT: 77.9 / 79.7;
 the ViT's offset for every class: 76.6 / 78.5. Realistic range: 76.6-77.9 at 640, 78.2-79.7 at 896, so at or under the stops and
 roughly 1.5-3 (640) and 1-2.5 (896) under the wins.
+
+## T4 profile of the conv network, session prof-s1, 2026-12-29
+The notebook `notebooks/convnet_profile_colab.ipynb` (e8e7ed5) ran on Colab T4, with Antoine running it. The JSON files
+come from Drive `avrh_convnet_profile/prof-s1` and are in `convnet_profile/prof-s1/`, with `report.txt` (output of
+`--report`).
+
+Base network (X1's), PyTorch / TensorRT ms:
+
+| part | 640 | 896 |
+|---|---|---|
+| total | 10.54 / 6.61 | 18.13 / 10.47 |
+| input resize and norm | 0.55 / 0.55 | 0.91 / 0.92 |
+| stem and stages 0-1 | 3.33 / 1.13 | 6.57 / 2.18 |
+| stage 2 (1/16) | 3.90 / 2.36 | 6.86 / 4.04 |
+| stage 3 and context | 0.68 / 0.32 | 1.14 / 0.59 |
+| decoder and cls | 0.79 / 0.34 | 1.27 / 0.65 |
+| output: upsample to 1024x2048 and argmax | 1.28 / 1.06 | 1.37 / 1.16 |
+
+- TensorRT also lists 0.72-0.75 ms as "other" (not tied to a part).
+- Variants against base, PyTorch / TensorRT ms:
+
+| variant | 640 | 896 |
+|---|---|---|
+| halfout | -0.65 / -1.22 | -0.68 / -1.14 |
+| last512 | -0.18 / -0.22 | -0.40 / -0.24 |
+| last256 | -0.08 / -0.19 | -0.55 / -0.43 |
+| dec96 | +0.01 / -0.12 | -0.25 / -0.13 |
+| skip4 | +1.24 / +0.44 | +2.03 / +1.06 |
+
+- By height (PyTorch), 704 is cheap for its size (11.67 ms, against 13.88 at 736).
