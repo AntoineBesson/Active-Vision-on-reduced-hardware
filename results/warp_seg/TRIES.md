@@ -988,3 +988,15 @@ New variants in `scripts/second_look.py`: `noise_K` (label-made choice, the seco
 - An `unsure_cut_4` or `unsure_cut_mean_4` gain >= +0.5: design and train the two-look network with this choice of tiles.
 - Else, `tiles_4` gain minus luck >= +1.0 (at 896): there is room but the choice or the crops must be learned; design only, after X3.
 - Else: the second look on X2 is dropped, native size is left to a wider network.
+## P2 and X3 submitted (1 Jan 2027, 22:22 CET)
+
+- Code: ~/avrh-ws25 at 21aaedb (e12h1n; contains b5bc58d).
+- Checks before submitting:
+  - P1 log ends at epoch 50 (cosine 0.6552); last.pt was written 1.5 s after encoder_e050.pt.
+  - Home uses 97.09 GB: 2.9 GB free if the cap is 100 GB.
+- 1216479: P2, EPOCHS=30, EXTRA as the owner wrote it, CHECK_TEACHER unset.
+- 1216480: P2 resume, afterany:1216479.
+- 1216481: X3, afterok:1216480, --kill-on-invalid-dep=yes.
+  - X2's variables, with REPO=ws25, NAME=X3, EVAL_HEIGHTS=512:640:704:768:864:896:1024.
+  - EXTRA adds --encoder repvgg_a1_d2, --encoder-weights P2/encoder_e030.pt and --ema 0.9998.
+  - Dev only.
