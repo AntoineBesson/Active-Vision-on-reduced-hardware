@@ -24,6 +24,14 @@ def test_tiles_take_the_best_ones_and_never_lose_pixels():
     assert wrong == {1: 1, 2: 0, 16: 0}
 
 
+def test_the_least_sure_tiles_come_first():
+    prob = torch.zeros(1, 3, 16, 32)
+    prob[:, 0] = 1.0
+    prob[0, :2, 8:12, 16:24] = 0.5  # row 2, column 2: undecided
+    prob[0, 0, 0:4, 0:8], prob[0, 1, 0:4, 0:8] = 0.7, 0.3
+    assert sl.unsure_tiles(prob)[:2] == [(8, 16), (0, 0)]
+
+
 def test_look_at_the_whole_frame_is_the_network_itself():
     torch.manual_seed(0)
     net = ConvSegNet(warp_hw=(64, 128), frame_hw=(128, 256), encoder="resnet18d", dec_ch=32).eval()
@@ -48,7 +56,7 @@ def test_end_to_end(tmp_path, monkeypatch):
               "--frame-hw", "64,128", "--no-pretrained", "--cityscapes", str(cs), "--split", str(split), "--run-dir",
               str(run), "--workers", "0", "--eval-every", "0", "--epochs", "2", "--eval-heights", "32,64"])
     args = ["--run-dir", str(run), "--cityscapes", str(cs), "--split", str(split), "--out", str(tmp_path / "o.json"),
-            "--base", "32", "--curve", "32,64", "--looks", "64", "--margin", "4", "--tiles", "2,16", "--workers", "0"]
+            "--base", "32", "--curve", "32,64", "--looks", "64", "--margin", "4", "--tiles", "2,16", "--tile-margin", "8", "--workers", "0"]
     r = sl.main([*args, "--bands", "16-48,0-64"])
     want = json.loads((run / "dev_eval.json").read_text())["heights"]
     for h in ("32", "64"):
@@ -56,6 +64,8 @@ def test_end_to_end(tmp_path, monkeypatch):
     # a band that is the whole frame is the plain network at that size, with and without context
     assert r["band:0-64@64"]["miou"] == r["band_ctx:0-64@64"]["miou"] == r["plain@64"]["miou"]
     assert r["pixel_oracle:@64"]["miou"] >= max(v["miou"] for v in r.values()) - 1e-9
-    assert r["plain@32"]["gain"] == pytest.approx(0) and len(json.loads((tmp_path / "o.json").read_text())["variants"]) == 11
+    assert r["unsure_16:@64"]["miou"] == r["plain@64"]["miou"]  # every tile looked at again
+    assert r["tiles_2:@64"]["miou"] >= 0 and r["unsure_cut_2:@64"]["ms_estimated"] >= r["unsure_2:@64"]["ms_estimated"]
+    assert r["plain@32"]["gain"] == pytest.approx(0) and len(json.loads((tmp_path / "o.json").read_text())["variants"]) == 19
     with pytest.raises(ValueError, match="multiples of 32"):
         sl.main([*args, "--bands", "16-40"])

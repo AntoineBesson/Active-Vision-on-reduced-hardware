@@ -10,9 +10,14 @@ an estimated T4 time, and compared with the SAME network simply run on a larger 
 * ``band_ctx``: the same rows taken from a pass over the WHOLE frame at that scale: a second look that lost no context;
 * ``tiles_K``: as ``band_ctx``, for the K tiles of a 4 x 4 grid where the closer look corrects the most pixels, chosen with the
   labels: a perfect choice of where to look;
+* ``noise_K``: the same label-made choice when the second look is only the mirrored frame at ``--base``. It sees nothing new, so
+  what it gains is the luck of choosing with the labels, to be taken off ``tiles_K``;
+* ``unsure_K``: as ``tiles_K``, but the K tiles are those where the first look is least sure. No labels: a real choice;
+* ``unsure_cut_K``: the same tiles cut out of the frame (with ``--tile-margin`` around them) and run alone: a real second look;
 * ``pixel_oracle``: in every pixel, right if either look is right: no fusion of these two looks can score higher.
 
-The last three are ceilings, not methods. The network was never trained for a second look, so ``band`` is a floor for it.
+``band_mean`` and ``*_mean`` average the two looks' probabilities instead of replacing the first. ``band_ctx``, ``tiles_K`` and
+``pixel_oracle`` are ceilings, not methods. The network was never trained for a second look, so ``band`` is a floor for it.
 Times are straight-line estimates from session prof-s1, not measurements.
 """
 
@@ -79,6 +84,16 @@ def look(model, image: torch.Tensor, hw: Tuple[int, int], fronts: Dict[Any, Any]
     return F.interpolate(logits, size=size, mode="bilinear", align_corners=False)
 
 
+def unsure_tiles(prob: torch.Tensor) -> List[Tuple[int, int]]:
+    """Top-left corners of the ``GRID`` tiles, the least sure first: 1 - (best - second best probability), on average."""
+    gh, gw = GRID
+    top = prob.topk(2, 1).values
+    doubt = 1 - (top[:, 0] - top[:, 1])
+    h, w = doubt.shape[-2] // gh, doubt.shape[-1] // gw
+    order = doubt.reshape(gh, h, gw, w).mean((1, 3)).flatten().argsort(descending=True).tolist()
+    return [(t // gw * h, t % gw * w) for t in order]
+
+
 def best_tiles(low: torch.Tensor, high: torch.Tensor, lab: torch.Tensor, counts: Sequence[int]) -> Dict[int, torch.Tensor]:
     """``low`` with the K tiles replaced by ``high`` where that corrects the most pixels (never one that loses pixels)."""
     gh, gw = GRID
@@ -103,7 +118,7 @@ def extra_ms(rows: int, cols: int, scale: float) -> float:
 
 @torch.no_grad()
 def run(model, data, device: str, bf16: bool, base: int, curve: Sequence[int], looks: Sequence[int],
-        bands: Sequence[Tuple[int, int]], margin: int, tiles: Sequence[int], workers: int = 4) -> Dict[str, Any]:
+        bands: Sequence[Tuple[int, int]], margin: int, tiles: Sequence[int], workers: int = 4, tile_margin: int = 128) -> Dict[str, Any]:
     frame = tuple(model.frame_hw)
     if base not in curve or set(looks) - set(curve):
         raise ValueError("the base height and the heights of the second look must be on the curve")
@@ -144,6 +159,27 @@ def run(model, data, device: str, bf16: bool, base: int, curve: Sequence[int], l
                 out = preds[base].clone()
                 out[..., a:b, :] = part
                 add(f"{kind}:{name}", out, lab, ms)
+        mirrored = look(model, x.flip(-1), warp_hw(base, frame), fronts, bf16).flip(-1).argmax(1)
+        for k, pred in best_tiles(preds[base], mirrored, lab, tiles).items():
+            add(f"noise_{k}:@{base}", pred, lab, ms_at(base) * (1 + k / (GRID[0] * GRID[1])))
+        corners, (th, tw) = unsure_tiles(low), (frame[0] // GRID[0], frame[1] // GRID[1])
+        for h in looks:
+            # every tile is cut with the same size, moved inside the frame at its edges
+            ch, cw = min(th + 2 * tile_margin, frame[0]), min(tw + 2 * tile_margin, frame[1])
+            hw = tuple(max(32, round(v * h / frame[0] / 32) * 32) for v in (ch, cw))
+            out = {n: preds[base].clone() for n in ("unsure", "unsure_cut", "unsure_cut_mean")}
+            for k, (r, c) in enumerate(corners[:max(tiles)], 1):
+                at = (..., slice(r, r + th), slice(c, c + tw))
+                r0, c0 = min(max(r - tile_margin, 0), frame[0] - ch), min(max(c - tile_margin, 0), frame[1] - cw)
+                near = look(model, x[..., r0:r0 + ch, c0:c0 + cw], hw, fronts, bf16).float().softmax(1)
+                near = near[..., r - r0:r - r0 + th, c - c0:c - c0 + tw]
+                out["unsure"][at] = preds[h][at]
+                out["unsure_cut"][at] = near.argmax(1)
+                out["unsure_cut_mean"][at] = (near + low[at]).argmax(1)
+                if k in tiles:
+                    for n, pred in out.items():
+                        cost = extra_ms(th, tw, h / frame[0]) if n == "unsure" else MS_PER_MPX * hw[0] * hw[1] / 1e6
+                        add(f"{n}_{k}:@{h}", pred, lab, ms_at(base) + k * cost)
         for h in looks:
             both = torch.where(preds[h] == lab, preds[h], preds[base])
             add(f"pixel_oracle:@{h}", both, lab, ms_at(base) + extra_ms(*frame, h / frame[0]))
@@ -184,6 +220,7 @@ def main(argv=None) -> Dict[str, Any]:
     p.add_argument("--bands", type=_bands, default=[(288, 544), (160, 672)], help="rows of the 1024-row frame")
     p.add_argument("--margin", type=int, default=32, help="rows of a band seen but not used, at each inner edge")
     p.add_argument("--tiles", type=ints, default=[2, 4, 8], help="tiles out of 16")
+    p.add_argument("--tile-margin", type=int, default=128, help="pixels seen around a cut tile but not used")
     p.add_argument("--split", default=None)
     p.add_argument("--workers", type=int, default=4)
     p.add_argument("--weights", default="weights.pt", choices=["weights.pt", "weights_ema.pt"])
@@ -199,9 +236,9 @@ def main(argv=None) -> Dict[str, Any]:
     bf16 = cfg.bf16 and device == "cuda" and torch.cuda.is_bf16_supported(including_emulation=False)
     split = load_split(a.split) if a.split else load_split()
     dev = CityscapesFine(a.cityscapes, split["dev"])
-    res = run(model, dev, device, bf16, a.base, a.curve, a.looks, a.bands, a.margin, a.tiles, a.workers)
+    res = run(model, dev, device, bf16, a.base, a.curve, a.looks, a.bands, a.margin, a.tiles, a.workers, a.tile_margin)
     Path(a.out).write_text(json.dumps({"run": cfg.name, "weights": a.weights, "dev_cities": split["dev"], "frames": len(dev), "base": a.base,
-                                       "margin": a.margin, "ms_per_mpx": MS_PER_MPX, "variants": res}, indent=1))
+                                       "margin": a.margin, "tile_margin": a.tile_margin, "ms_per_mpx": MS_PER_MPX, "variants": res}, indent=1))
     print(table(res))
     print("SECOND_LOOK_OK")
     return res
