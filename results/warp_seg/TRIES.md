@@ -915,3 +915,6 @@ Criterion 2 of the plan asks for +1.0 above the baselines on val, not a tie: the
   - < +0.5 at both: two layers and more epochs of the same images are not the way; X2 stays and only data or the final training is left.
   - Between: kept only if the T4 time holds the limits.
 - T4 time, estimated ~11.1-11.2 ms PyTorch at 640 and ~17.9 at 864 (limits 11.3 and 18.1): to be measured before any claim.
+- Antoine, 2027-01-01: go for P2 and X3. Then, in this order: (1) if X3 gets close, retrain YOLO26s with our images and teacher, before any val
+  read; (2) a wider network, shaped by what the smaller runs taught; (3) a Pareto point on native-size frames, maybe with active vision,
+  since the time budget is larger there (~24 ms, baselines ~81.3).
