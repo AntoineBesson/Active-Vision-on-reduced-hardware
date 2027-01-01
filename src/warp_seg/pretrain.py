@@ -336,7 +336,9 @@ def pretrain(encoder: nn.Module, copier: CopyTeacher, data: Path, run_dir: Path,
     val = PackedImages(data, size, train=False, indices=held)
     cuda = device.startswith("cuda")
     amp = dict(device_type="cuda", dtype=torch.bfloat16, enabled=cuda and torch.cuda.is_bf16_supported(including_emulation=False))
-    encoder.to(device, memory_format=torch.channels_last)
+    # GPU only: on the cluster's Xeon E5 nodes the CPU backward pass of a RepVGG encoder crashes in this layout
+    layout = torch.channels_last if cuda else torch.contiguous_format
+    encoder.to(device, memory_format=layout)
     copier.to(device)
     mean = torch.tensor((0.485, 0.456, 0.406), device=device).view(1, 3, 1, 1)
     std = torch.tensor((0.229, 0.224, 0.225), device=device).view(1, 3, 1, 1)
@@ -372,7 +374,7 @@ def pretrain(encoder: nn.Module, copier: CopyTeacher, data: Path, run_dir: Path,
         x = x.to(device, non_blocking=True).float().div_(255)
         if gen is not None:
             x = photometric_jitter(x, jitter, gen)
-        return ((x - mean) / std).contiguous(memory_format=torch.channels_last)
+        return ((x - mean) / std).contiguous(memory_format=layout)
 
     def heldout() -> float:
         encoder.eval()

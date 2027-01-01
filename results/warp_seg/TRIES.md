@@ -936,3 +936,5 @@ input for the same estimated T4 time. Ceilings: `tiles_K` (perfect choice of K o
 - A later warm start from an already deeper encoder no longer resets its trained blocks, and epochs are counted over the whole chain.
 - New blocks are measured on 2,048 training images (cropped and jittered), not on the held-out ones. The start check stays >= 0.645.
 - The pretraining job refuses `CHECK_TEACHER` together with another encoder.
+- Found on a cluster CPU node (E5-2643 v4, torch 2.14.1): the CPU backward pass of RepVGG in the channels-last layout crashes, so the new warm-start
+  test could have ended P2 before it started. That layout is now used on the GPU only; the GPU path is unchanged.
