@@ -867,3 +867,18 @@ Base network (X1's), PyTorch / TensorRT ms:
 - Bus X1 / X2: 73.8 / 83.2 at 640, 74.2 / 82.3 at 896.
 - Train X1 / X2: 84.6 / 91.8 at 896.
 - Terrain is the only class that drops by more than 1 point: -1.4 at both sizes.
+
+### X2 diagnosis (1 Jan 2027, job 1216276, P100, 10 min 27 s)
+
+- Training and dev frames only: 200 train frames, 408 dev frames, BatchNorm re-measured on 200 frames. No official val.
+- File: results/warp_seg/diagnosis/X2.json.
+
+| height | X1 dev / train / rebn | X2 dev / train / rebn | X2 train - dev |
+|---|---|---|---|
+| 640 | 76.23 / 84.14 / 76.96 | 77.63 / 84.49 / 78.16 | 6.86 (X1 7.91) |
+| 704 | - | 78.52 / 85.21 / 78.42 | 6.69 |
+| 864 | - | 79.13 / 85.99 / 78.72 | 6.86 |
+| 896 | 77.46 / 85.68 / 77.18 | 79.14 / 86.09 / 78.56 | 6.95 (X1 8.22) |
+
+- The encoder gain shows up on dev (+1.4 / +1.7), not on train (+0.35 / +0.41), so the train-dev gap narrowed by about 1 to 1.3 points.
+- Truck dev / train, X1 to X2: 44.1 / 85.9 to 52.1 / 87.6 at 640, and 42.6 / 85.6 to 55.9 / 87.9 at 896.
