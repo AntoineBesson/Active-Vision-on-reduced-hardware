@@ -186,8 +186,9 @@ def main(argv=None) -> Dict[str, Any]:
     p.add_argument("--tiles", type=ints, default=[2, 4, 8], help="tiles out of 16")
     p.add_argument("--split", default=None)
     p.add_argument("--workers", type=int, default=4)
+    p.add_argument("--weights", default="weights.pt", choices=["weights.pt", "weights_ema.pt"])
     a = p.parse_args(argv)
-    w = torch.load(Path(a.run_dir) / "weights.pt", map_location="cpu", weights_only=False)
+    w = torch.load(Path(a.run_dir) / a.weights, map_location="cpu", weights_only=False)
     cfg = TrainConfig(**{k: v for k, v in w["config"].items() if k in TrainConfig.__dataclass_fields__})
     if not cfg.encoder or cfg.mode != "U":
         raise SystemExit("for the convolutional network without warp only")
@@ -199,7 +200,7 @@ def main(argv=None) -> Dict[str, Any]:
     split = load_split(a.split) if a.split else load_split()
     dev = CityscapesFine(a.cityscapes, split["dev"])
     res = run(model, dev, device, bf16, a.base, a.curve, a.looks, a.bands, a.margin, a.tiles, a.workers)
-    Path(a.out).write_text(json.dumps({"run": cfg.name, "dev_cities": split["dev"], "frames": len(dev), "base": a.base,
+    Path(a.out).write_text(json.dumps({"run": cfg.name, "weights": a.weights, "dev_cities": split["dev"], "frames": len(dev), "base": a.base,
                                        "margin": a.margin, "ms_per_mpx": MS_PER_MPX, "variants": res}, indent=1))
     print(table(res))
     print("SECOND_LOOK_OK")

@@ -80,9 +80,9 @@ def loss_summary(log: Path) -> Dict[str, Any]:
 
 
 def diagnose(run: Path, cityscapes: str, heights: List[int], frames: int = 200, split_file: str = None,
-             cache_dir: str = None, workers: int = 4) -> Dict[str, Any]:
+             cache_dir: str = None, workers: int = 4, weights: str = "weights.pt") -> Dict[str, Any]:
     device = _device()
-    w = torch.load(run / "weights.pt", map_location="cpu", weights_only=False)
+    w = torch.load(run / weights, map_location="cpu", weights_only=False)
     cfg = TrainConfig(**{k: v for k, v in w["config"].items() if k in TrainConfig.__dataclass_fields__})
     model = _model(cfg, pretrained=False)
     model.load_state_dict(w["state_dict"])
@@ -94,7 +94,7 @@ def diagnose(run: Path, cityscapes: str, heights: List[int], frames: int = 200, 
     train = CityscapesFine(cityscapes, split["train"], cache_dir=cache)
     chosen = spread(len(train), 2 * frames)
     clean, scored = (torch.utils.data.Subset(train, chosen[i::2]) for i in (0, 1))
-    out: Dict[str, Any] = {"run": cfg.name, "bf16": bf16, "train_frames": len(scored), "rebn_frames": len(clean),
+    out: Dict[str, Any] = {"run": cfg.name, "weights": weights, "bf16": bf16, "train_frames": len(scored), "rebn_frames": len(clean),
                            "losses": loss_summary(run / "log.jsonl"), "heights": {}}
 
     def score(net, data, h, what):
@@ -109,7 +109,7 @@ def diagnose(run: Path, cityscapes: str, heights: List[int], frames: int = 200, 
             res["dev_rebn"] = score(fixed, dev, h, "dev_rebn")
         del fixed
         out["heights"][str(h)] = res
-        (run / "diagnosis.json").write_text(json.dumps(out, indent=1))
+        (run / weights.replace("weights", "diagnosis").replace(".pt", ".json")).write_text(json.dumps(out, indent=1))
     return out
 
 
@@ -122,8 +122,10 @@ def main(argv=None) -> None:
     p.add_argument("--split", default=None)
     p.add_argument("--cache-dir", default=None)
     p.add_argument("--workers", type=int, default=4)
+    p.add_argument("--weights", default="weights.pt", choices=["weights.pt", "weights_ema.pt"])
     a = p.parse_args(argv)
-    out = diagnose(Path(a.run_dir), a.cityscapes, _ints(a.heights), a.frames, a.split, a.cache_dir, a.workers)
+    out = diagnose(Path(a.run_dir), a.cityscapes, _ints(a.heights), a.frames, a.split, a.cache_dir, a.workers,
+                   a.weights)
     print(json.dumps(out["losses"]))
     for h, r in out["heights"].items():
         print(out["run"], h, " ".join(f"{k} {v['miou']:.2f}" for k, v in r.items()))

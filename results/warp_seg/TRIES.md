@@ -929,3 +929,10 @@ input for the same estimated T4 time. Ceilings: `tiles_K` (perfect choice of K o
 - Else, both under +1.0 even with a perfect choice: a second look at this budget is dropped, native size is left to a wider network.
 - Limits: bands were placed from an earlier result on the same dev cities; X2 never trained at 1024 (it loses 2 points there); times are
   straight-line estimates and leave out the cost of cutting and pasting; the tile choice uses labels, so no method reaches it.
+
+### P2/X3: corrected after Antoine's review of 0bc9295, before launch
+- The averaging test compared runs bit for bit on the GPU, where that does not hold: it would have ended X3 before its first step. Now on CPU.
+- X3's own heights 704 and 864 are scored by default. `diagnose_run` and `second_look` can read the averaged weights.
+- A later warm start from an already deeper encoder no longer resets its trained blocks, and epochs are counted over the whole chain.
+- New blocks are measured on 2,048 training images (cropped and jittered), not on the held-out ones. The start check stays >= 0.645.
+- The pretraining job refuses `CHECK_TEACHER` together with another encoder.

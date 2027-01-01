@@ -7,6 +7,7 @@
 # scripts/diagnose_run.py on finished runs (inference only, any GPU). RUNS = "name=heights" pairs, spaces between:
 #   sbatch --job-name=ws_diag --output=$HOME/avrh_jobs/%x_%j.out \
 #       --export=ALL,REPO=$HOME/avrh-ws18,RUNS="C1=640:896 U-Distill=512" scripts/cluster/diagnose_run.sh
+# WEIGHTS=weights_ema.pt: the averaged weights of an --ema run (writes diagnosis_ema.json)
 set -euo pipefail
 : "${RUNS:?}" "${REPO:?}"
 module purge
@@ -26,6 +27,6 @@ nvidia-smi --query-gpu=name --format=csv,noheader
 for pair in $RUNS; do
     heights="${pair#*=}"
     python -m scripts.diagnose_run --run-dir "$HOME/avrh_results/warp_seg/runs/${pair%%=*}" --cityscapes "$CS/cs" \
-        --heights "${heights//:/,}" --workers "${SLURM_CPUS_PER_TASK:-4}"
+        --heights "${heights//:/,}" --workers "${SLURM_CPUS_PER_TASK:-4}" --weights "${WEIGHTS:-weights.pt}"
 done
 echo JOB_OK

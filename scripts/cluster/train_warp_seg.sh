@@ -25,7 +25,7 @@
 # Resumable per epoch: if the job hits the time limit, submit it again with the same variables.
 set -euo pipefail
 : "${NAME:?}" "${MODE:=U}" "${HEIGHTS:=384:416:448:512:576}"
-if [[ "${EXTRA:-}" == *--encoder* ]]; then DEFAULT_EVAL=512:640:768:896:1024; else DEFAULT_EVAL=384:416:448:512:576:768:1024; fi
+if [[ "${EXTRA:-}" == *--encoder* ]]; then DEFAULT_EVAL=512:640:704:768:864:896:1024; else DEFAULT_EVAL=384:416:448:512:576:768:1024; fi
 EVAL_HEIGHTS="${EVAL_HEIGHTS-$DEFAULT_EVAL}"
 RUN=$HOME/avrh_results/warp_seg/runs/$NAME
 

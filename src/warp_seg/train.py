@@ -297,11 +297,11 @@ def update_ema(avg: Dict[str, torch.Tensor], model: nn.Module, decay: float, ste
     """One step of the average of every weight and BatchNorm statistic; the first steps use a shorter memory."""
     d = min(decay, (1 + step) / (10 + step))
     now = model.state_dict()
-    keys = [k for k, v in avg.items() if v.is_floating_point()]
+    # the warp's ramp (W2) is a schedule, not a weight: copied like the counters
+    keys = [k for k, v in avg.items() if v.is_floating_point() and k != "front.alpha"]
     torch._foreach_lerp_([avg[k] for k in keys], [now[k] for k in keys], 1 - d)
-    for k, v in avg.items():
-        if not v.is_floating_point():
-            v.copy_(now[k])
+    for k in avg.keys() - set(keys):
+        avg[k].copy_(now[k])
 
 
 def run_training(cfg: TrainConfig, model: nn.Module, train_set, dev_set, out_dir: Path, device: str,

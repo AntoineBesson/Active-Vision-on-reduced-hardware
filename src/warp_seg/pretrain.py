@@ -16,6 +16,7 @@ No label is read at any point.
 from __future__ import annotations
 
 import io
+import itertools
 import json
 import math
 import os
@@ -389,7 +390,12 @@ def pretrain(encoder: nn.Module, copier: CopyTeacher, data: Path, run_dir: Path,
             raise ValueError(f"warm start: missing {miss[:5]}, unexpected {extra[:5]}")
         copier.load_state_dict(warm["copier"])
         with torch.autocast(**amp):
-            match_identity(encoder, new_blocks, (prepare(x) for x in loader(val, False, min(batch, 256))))
+            # only blocks the old run really lacks: a trained one must not be reset. Measured on training images, cropped
+            # and jittered as in training, so that the held-out images set no parameter.
+            fresh = [b for b in new_blocks if any(k.startswith(f"{b}.") for k in miss)]
+            g = torch.Generator().manual_seed(seed + 7)
+            some = loader(train, True, min(batch, 256), torch.Generator().manual_seed(seed + 7))
+            match_identity(encoder, fresh, (prepare(x, g) for x in itertools.islice(some, 8)))
         row = {"epoch": 0, "heldout_cosine": heldout()}
         with open(run_dir / "log.jsonl", "a") as f:
             f.write(json.dumps(row) + "\n")
@@ -400,10 +406,12 @@ def pretrain(encoder: nn.Module, copier: CopyTeacher, data: Path, run_dir: Path,
         with torch.autocast(**amp):
             for x in loader(val, False, min(batch, 256)):
                 copier.measure(prepare(x))
+    # epochs already trained before this run, over every warm start in the chain
+    before = warm.get("epochs_seen", warm["epoch"]) if warm else 0
     for epoch in range(start, epochs):
         encoder.train()
         # a warm start goes on counting, so that it does not repeat the order and crops of the run it starts from
-        gen = torch.Generator().manual_seed(seed * 100003 + epoch + (warm["epoch"] if warm else 0))
+        gen = torch.Generator().manual_seed(seed * 100003 + epoch + before)
         t0, waited, seen, tot = time.time(), 0.0, 0, torch.zeros((), device=device)
         batches = iter(loader(train, True, micro, gen))
         for _ in range(per_epoch):
@@ -443,5 +451,5 @@ def pretrain(encoder: nn.Module, copier: CopyTeacher, data: Path, run_dir: Path,
             _save({"encoder": encoder_name, "state_dict": encoder_state(encoder), "epoch": epoch + 1, "config": cfg},
                   run_dir / f"encoder_e{epoch + 1:03d}.pt")
         _save({"encoder": encoder.state_dict(), "copier": copier.state_dict(), "opt": opt.state_dict(),
-               "epoch": epoch + 1, "step": step, "config": cfg}, ckpt)
+               "epoch": epoch + 1, "epochs_seen": before + epoch + 1, "step": step, "config": cfg}, ckpt)
     return row

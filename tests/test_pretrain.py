@@ -236,7 +236,19 @@ def test_warm_start_with_added_layers_begins_where_the_old_run_ended(packed, tmp
     monkeypatch.setattr(pt.torch, "Generator", lambda: type("G", (), {"manual_seed": lambda _, n: (
         seeds.append(n), real(GEN(), n))[1]})())
     go("repvgg_a1_d2", tmp_path / "order", **{**new, "epochs": 1})
-    assert seeds == [1]  # after the old run's epoch 0: not the same order and crops again
+    assert seeds[-1] == 1  # after the old run's epoch 0: not the same order and crops again
+
+    # a second warm start, from a run that already has the blocks: they stay as trained, and the count goes on
+    deep = torch.load(tmp_path / "new/last.pt", weights_only=False)
+    assert deep["epoch"] == 2 and deep["epochs_seen"] == 3
+    seeds.clear()
+    asked, match = [], pt.match_identity
+    monkeypatch.setattr(pt, "match_identity", lambda e, blocks, x: (asked.append(list(blocks)), match(e, blocks, x)))
+    go("repvgg_a1_d2", tmp_path / "third", **{**new, "epochs": 1, "warm": deep, "lr": 0.0})
+    assert asked == [[]] and seeds[-1] == 3
+    log = [json.loads(line) for line in (tmp_path / "third/log.jsonl").read_text().splitlines()]
+    last_cos = json.loads((tmp_path / "new/log.jsonl").read_text().splitlines()[-1])["heldout_cosine"]
+    assert log[0]["heldout_cosine"] == pytest.approx(last_cos, abs=1e-5)
     with pytest.raises(ValueError, match="at the start"):
         go("repvgg_a1_d2", tmp_path / "low", **new, min_start_cosine=1.0)
     with pytest.raises(ValueError, match="warm start"):

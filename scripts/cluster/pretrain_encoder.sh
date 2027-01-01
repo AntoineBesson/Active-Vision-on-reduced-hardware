@@ -17,6 +17,9 @@
 set -euo pipefail
 : "${NAME:?}" "${REPO:?}" "${DATA:=$HOME/avrh_data/pretrain288}" "${EPOCHS:=50}" "${MAX_HOURS:=60}" "${MAX_GIB:=22}"
 : "${CHECK_TEACHER:=}" "${SPEED_STEPS:=600}" "${KEEP_EVERY:=10}" "${POLL:=60}"
+if [[ -n "$CHECK_TEACHER" && "${EXTRA:-}" == *--encoder* ]]; then
+    echo "CHECK_TEACHER submits C1-P10 with repvgg_a1: leave it unset for another encoder"; exit 3
+fi
 OUT=$HOME/avrh_results/warp_seg/pretrain
 GO=$OUT/$NAME/speed_ok
 module purge

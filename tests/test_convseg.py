@@ -238,13 +238,14 @@ def test_deeper_encoder_keeps_the_old_layers_and_folds():
         assert (ref - net.fuse_bn().logits(x)[0]).abs().max() < 1e-3 * ref.abs().max()
 
 
-def test_average_of_the_weights_is_saved_resumed_and_scored(tmp_path):
+def test_average_of_the_weights_is_saved_resumed_and_scored(tmp_path, monkeypatch):
     import json
 
     from scripts import train_warp_seg as tws
     from tests.test_warp_seg_train import _fake_cityscapes
     from warp_seg import train as tr
 
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)  # exact equality below holds on the CPU only
     cs, split = tmp_path / "cs", tmp_path / "split.json"
     _fake_cityscapes(cs, ["aachen", "zurich"])
     split.write_text(json.dumps({"train": ["aachen"], "dev": ["zurich"]}))

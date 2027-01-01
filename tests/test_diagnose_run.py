@@ -51,3 +51,8 @@ def test_end_to_end_reproduces_the_dev_score(tmp_path, monkeypatch):
     assert d["heights"]["64"]["dev"]["miou"] == pytest.approx(want, abs=1e-6)
     assert set(d["heights"]["64"]) == {"dev", "train", "dev_rebn"} and d["losses"]["last_10_epochs"]["seg_loss"] > 0
     assert (run / "weights.pt").read_bytes() == raw
+    (run / "weights_ema.pt").write_bytes(raw)
+    dr.main(["--run-dir", str(run), "--cityscapes", str(cs), "--split", str(split), "--heights", "64", "--frames", "2",
+             "--workers", "0", "--weights", "weights_ema.pt"])
+    e = json.loads((run / "diagnosis_ema.json").read_text())
+    assert e["weights"] == "weights_ema.pt" and e["heights"]["64"]["dev"] == d["heights"]["64"]["dev"]
