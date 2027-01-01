@@ -975,3 +975,16 @@ input for the same estimated T4 time. Ceilings: `tiles_K` (perfect choice of K o
 | tiles_2:@1024 | 12.96 | 79.87 | 78.60 | +1.27 |
 | tiles_4:@1024 | 15.31 | 80.50 | 78.76 | +1.73 |
 | tiles_8:@1024 | 19.99 | 80.79 | 79.14 | +1.65 |
+
+## P2 and X3 submitted (1 Jan 2027, 22:22 CET)
+
+- Code: ~/avrh-ws25 at 21aaedb (e12h1n; contains b5bc58d).
+- Checks before submitting:
+  - P1 log ends at epoch 50 (cosine 0.6552); last.pt was written 1.5 s after encoder_e050.pt.
+  - Home uses 97.09 GB: 2.9 GB free if the cap is 100 GB.
+- 1216479: P2, EPOCHS=30, EXTRA as the owner wrote it, CHECK_TEACHER unset.
+- 1216480: P2 resume, afterany:1216479.
+- 1216481: X3, afterok:1216480, --kill-on-invalid-dep=yes.
+  - X2's variables, with REPO=ws25, NAME=X3, EVAL_HEIGHTS=512:640:704:768:864:896:1024.
+  - EXTRA adds --encoder repvgg_a1_d2, --encoder-weights P2/encoder_e030.pt and --ema 0.9998.
+  - Dev only.
