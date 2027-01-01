@@ -938,3 +938,40 @@ input for the same estimated T4 time. Ceilings: `tiles_K` (perfect choice of K o
 - The pretraining job refuses `CHECK_TEACHER` together with another encoder.
 - Found on a cluster CPU node (E5-2643 v4, torch 2.14.1): the CPU backward pass of RepVGG in the channels-last layout crashes, so the new warm-start
   test could have ended P2 before it started. That layout is now used on the GPU only; the GPU path is unchanged.
+
+### X2 second look (1 Jan 2027, job 1216469, P100, 3 min 43 s)
+
+- Setup: dev frames only (408), X2 weights.pt, no training, code at 21aaedb.
+- The whole frame is seen at 640, then a closer second look at the scale of 896 or 1024.
+- Times are estimates from prof-s1.
+- `plain` is the same network run on a larger input at the same estimated time.
+- File: results/warp_seg/diagnosis/X2_second_look.json.
+
+| variant | est. ms | mIoU | plain | gain |
+|---|---|---|---|---|
+| plain@640 | 10.62 | 77.63 | 77.63 | +0.00 |
+| plain@704 | 11.67 | 78.52 | 78.52 | +0.00 |
+| plain@768 | 15.18 | 78.74 | 78.74 | +0.00 |
+| plain@864 | 16.93 | 79.13 | 79.13 | +0.00 |
+| plain@896 | 17.65 | 79.14 | 79.14 | +0.00 |
+| plain@1024 | 22.60 | 77.01 | 79.14 | -2.12 |
+| band:288-544@896 | 14.21 | 76.89 | 78.68 | -1.79 |
+| band_mean:288-544@896 | 14.21 | 78.27 | 78.68 | -0.41 |
+| band_ctx:288-544@896 | 14.21 | 78.92 | 78.68 | +0.25 |
+| band:160-672@896 | 17.80 | 78.78 | 79.14 | -0.36 |
+| band_mean:160-672@896 | 17.80 | 79.17 | 79.14 | +0.03 |
+| band_ctx:160-672@896 | 17.80 | 79.29 | 79.14 | +0.15 |
+| band:288-544@1024 | 15.31 | 76.73 | 78.76 | -2.04 |
+| band_mean:288-544@1024 | 15.31 | 78.41 | 78.76 | -0.35 |
+| band_ctx:288-544@1024 | 15.31 | 78.07 | 78.76 | -0.69 |
+| band:160-672@1024 | 19.99 | 77.96 | 79.14 | -1.18 |
+| band_mean:160-672@1024 | 19.99 | 79.10 | 79.14 | -0.04 |
+| band_ctx:160-672@1024 | 19.99 | 77.83 | 79.14 | -1.31 |
+| pixel_oracle:@896 | 24.97 | 83.21 | 79.14 | +4.07 |
+| tiles_2:@896 | 12.41 | 79.88 | 78.56 | +1.32 |
+| tiles_4:@896 | 14.21 | 80.44 | 78.68 | +1.76 |
+| tiles_8:@896 | 17.80 | 80.73 | 79.14 | +1.59 |
+| pixel_oracle:@1024 | 29.37 | 83.74 | 79.14 | +4.61 |
+| tiles_2:@1024 | 12.96 | 79.87 | 78.60 | +1.27 |
+| tiles_4:@1024 | 15.31 | 80.50 | 78.76 | +1.73 |
+| tiles_8:@1024 | 19.99 | 80.79 | 79.14 | +1.65 |
