@@ -921,6 +921,22 @@ Criterion 2 of the plan asks for +1.0 above the baselines on val, not a tie: the
 - Corrected before launch, found in my own re-read: P2 would have replayed the image order and crops of P1's first 30 epochs (the generator is
   seeded by epoch number). It now goes on counting from epoch 50. The warm start also refuses a run with another image set or crop size.
 
+## Deep layers kept across video frames, on X2, written before it is run (2027-01-01; P100, dev cities, no training)
+`scripts/reuse_video.py` (Antoine agreed to the test on 2027-01-01). Every K-th frame (K = 2, 3, 4) runs the whole network. The frames in between run only
+the layers down to 1/8 and the last decoder step, and take the 1/16 decoder output from the last whole frame: 45% less T4 time on
+those frames (prof-s1 cuts: 45.5% at 640, 45.2% at 896). The mechanism is Clockwork Convnets' (Shelhamer et al., 2016), to be cited, and
+the same idea as Method 10 on PIDNet-S. Each labelled dev frame is scored with features 0..K-1 frames old, pooled. `gain` = against X2 on every
+frame at the height that costs the same mean time, 95% interval from drawing the images again.
+- PASS: some `hold` schedule (heights 640, 704, 864, 896) gains >= +1.0 mIoU, its interval is above 0, and the mean over the 8 classes
+  of things that move does not drop against the same curve. Next: time the schedule on the T4, then run the test on X3.
+- Else, if some `flow` schedule meets the same three conditions: only a correction of the camera's motion could win. `flow` moves the kept
+  features by optical flow whose cost is NOT counted, so it is a ceiling: a cheap correction gets a design and its own gate.
+- Else: dropped for this network.
+- Limits: 12 schedules are tried, which is why the margin is +1.0 and not 0. Mean time only: the slowest frame gets no faster, and a claim
+  must say so. Times are estimates, and the time at 512 was not measured (the slope from 576 to 640 carried on). `things` are all objects of those
+  classes, parked or moving, so a loss on moving ones alone can hide in it. Not a win over the baselines by itself: X2 is ~1.4 under them.
+- Data: the 3 frames before each labelled dev frame, from `leftImg8bit_sequence` (train part). Official val is not read.
+
 ## Second look (active vision) on X2, written before it is run (waits for Antoine; P100, dev cities, no training)
 `scripts/second_look.py`: whole frame at 640, then part of it again closer up (scale of 896 or 1024). `gain` = against X2 simply run on a larger
 input for the same estimated T4 time. Ceilings: `tiles_K` (perfect choice of K of 16 tiles, uses the labels) and `pixel_oracle`.
