@@ -878,3 +878,26 @@ Heights 640, 704, 864, 896. X1 had train 84.1 / dev 76.2 at 640 and 85.7 / 77.5 
 - Train score up by >= 1 and gap still >= 7: generalisation is still the limit -> more pretraining or data, same network.
 - Train score up by < 0.5 and gap smaller than X1's by >= 0.8: the network is too small -> 2 more stage-2 layers, point B moved to 864.
 - Anything else: undecided, both are discussed.
+### X2 diagnosis (1 Jan 2027, job 1216276, P100, 10 min 27 s)
+
+- Training and dev frames only: 200 train frames, 408 dev frames, BatchNorm re-measured on 200 frames. No official val.
+- File: results/warp_seg/diagnosis/X2.json.
+
+| height | X1 dev / train / rebn | X2 dev / train / rebn | X2 train - dev |
+|---|---|---|---|
+| 640 | 76.23 / 84.14 / 76.96 | 77.63 / 84.49 / 78.16 | 6.86 (X1 7.91) |
+| 704 | - | 78.52 / 85.21 / 78.42 | 6.69 |
+| 864 | - | 79.13 / 85.99 / 78.72 | 6.86 |
+| 896 | 77.46 / 85.68 / 77.18 | 79.14 / 86.09 / 78.56 | 6.95 (X1 8.22) |
+
+- The encoder gain shows up on dev (+1.4 / +1.7), not on train (+0.35 / +0.41), so the train-dev gap narrowed by about 1 to 1.3 points.
+- Truck dev / train, X1 to X2: 44.1 / 85.9 to 52.1 / 87.6 at 640, and 42.6 / 85.6 to 55.9 / 87.9 at 896.
+
+**Reading by the rule written before the run.** Train score up by 0.35 / 0.41 (< 0.5) and the gap 1.05 / 1.27 smaller (>= 0.8): the rule's
+second case, "the network is too small": 2 more stage-2 layers, point B at 864. Limits: the gap is still ~7, so generalisation has not
+stopped mattering, and X1 and X2 had the same number of steps, so an equal train score could also mean equal training time.
+**Distance to the baselines at equal T4 time** (straight line between YOLO26n@1 9.21 ms / 78.3, YOLO26s@0.75 11.31 / 79.4, YOLO26s@1
+18.08 / 80.8; X2 dev against their val; times from prof-s1): 640 10.6 ms -1.4; 704 11.67 ms -0.95; 768 15.2 ms -1.4; 864 16.9 ms -1.4; 896
+17.6 ms -1.6. 704 is the closest size, found after the result; it is 0.37 ms over bar A, so point A moves there only if Antoine says so.
+"Best baseline no slower than us" (79.4 up to 18 ms) would flatter 864 (-0.3): not used, a YOLO26s between 768 and 1024 would fill that step.
+Criterion 2 of the plan asks for +1.0 above the baselines on val, not a tie: the wins 79.4 / 80.8 are the entry ticket to Gate 3.
