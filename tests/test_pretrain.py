@@ -15,6 +15,7 @@ Image = pytest.importorskip("PIL.Image")
 from warp_seg import pretrain as pt  # noqa: E402
 
 TEACHER = "vit_base_patch16_dinov3"
+GEN = torch.Generator
 SMALL = dict(depth=1, embed_dim=48, num_heads=3)
 
 
@@ -210,7 +211,7 @@ def test_smoke_leaves_no_weights(packed, tmp_path):
     assert row["epoch"] == 1 and not list((tmp_path / "s").glob("*.pt"))
 
 
-def test_warm_start_with_added_layers_begins_where_the_old_run_ended(packed, tmp_path):
+def test_warm_start_with_added_layers_begins_where_the_old_run_ended(packed, tmp_path, monkeypatch):
     from warp_seg.convseg import added_blocks, make_encoder
 
     def go(name, run, **kw):
@@ -231,6 +232,11 @@ def test_warm_start_with_added_layers_begins_where_the_old_run_ended(packed, tmp
     assert [r["epoch"] for r in log] == [0, 1, 2]
     assert abs(log[0]["heldout_cosine"] - end["heldout_cosine"]) < 1e-3
     assert enc.stages_2[15].conv_kxk.bn.weight.abs().sum() > 0  # the new layers learn
+    seeds, real = [], torch.Generator.manual_seed
+    monkeypatch.setattr(pt.torch, "Generator", lambda: type("G", (), {"manual_seed": lambda _, n: (
+        seeds.append(n), real(GEN(), n))[1]})())
+    go("repvgg_a1_d2", tmp_path / "order", **{**new, "epochs": 1})
+    assert seeds == [1]  # after the old run's epoch 0: not the same order and crops again
     with pytest.raises(ValueError, match="at the start"):
         go("repvgg_a1_d2", tmp_path / "low", **new, min_start_cosine=1.0)
     with pytest.raises(ValueError, match="warm start"):

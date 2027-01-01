@@ -249,16 +249,18 @@ def test_average_of_the_weights_is_saved_resumed_and_scored(tmp_path):
     _fake_cityscapes(cs, ["aachen", "zurich"])
     split.write_text(json.dumps({"train": ["aachen"], "dev": ["zurich"]}))
 
-    def go(run, *more):
+    def go(run, *more, heights="64,96"):  # two heights: the averaged state must not depend on the current one
         torch.manual_seed(0)  # the decoder's first weights are drawn before the run sets its own seed
-        tws.main(["train", "--name", "e", "--encoder", "resnet18d", "--dec-ch", "32", "--heights", "64", "--batch", "2",
+        tws.main(["train", "--name", "e", "--encoder", "resnet18d", "--dec-ch", "32", "--heights", heights, "--batch", "2",
                   "--frame-hw", "64,128", "--no-pretrained", "--cityscapes", str(cs), "--split", str(split), "--run-dir",
-                  str(run), "--workers", "0", "--eval-every", "0", "--epochs", "3", "--eval-heights", "64", *more])
+                  str(run), "--workers", "0", "--eval-every", "0", "--epochs", "6", "--eval-heights", "64", *more])
 
     go(tmp_path / "plain")
     go(tmp_path / "a", "--ema", "0.9")
     load = lambda p: torch.load(p, weights_only=False)["state_dict"]  # noqa: E731
     plain, raw, avg = load(tmp_path / "plain/weights.pt"), load(tmp_path / "a/weights.pt"), load(tmp_path / "a/weights_ema.pt")
+    lines = (tmp_path / "a/log.jsonl").read_text().splitlines()
+    assert {json.loads(line)["height"] for line in lines} == {64, 96}
     assert all(torch.equal(plain[k], raw[k]) for k in plain)  # averaging does not touch the training
     assert set(avg) == set(raw) and not torch.equal(avg["cls.weight"], raw["cls.weight"])
     assert (tmp_path / "a/dev_eval.json").exists() and (tmp_path / "a/dev_eval_ema.json").exists()

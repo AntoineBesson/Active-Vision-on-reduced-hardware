@@ -41,8 +41,9 @@ def cmd_train(a) -> None:
     if a.warm_start:
         warm = torch.load(a.warm_start, map_location="cpu", weights_only=False)
         src = warm["config"]
-        if warm["epoch"] != src["epochs"] or any(src[k] != v for k, v in dict(teacher=a.teacher, seed=a.seed).items()):
-            raise SystemExit(f"{a.warm_start}: not a finished run of this teacher and seed (the seed fixes the held-out images)")
+        same = dict(teacher=a.teacher, seed=a.seed, size=a.size, data=config["data"])  # seed and data: same held-out images
+        if warm["epoch"] != src["epochs"] or any(src[k] != v for k, v in same.items()):
+            raise SystemExit(f"{a.warm_start}: not a finished run with the same {', '.join(same)}")
         config.update(init=f"{src['encoder']} after {warm['epoch']} epochs",
                       init_sha256=hashlib.sha256(Path(a.warm_start).read_bytes()).hexdigest())
     enc = make_encoder(a.encoder, pretrained=not (a.random_init or warm))

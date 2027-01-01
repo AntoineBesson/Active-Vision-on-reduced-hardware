@@ -402,7 +402,8 @@ def pretrain(encoder: nn.Module, copier: CopyTeacher, data: Path, run_dir: Path,
                 copier.measure(prepare(x))
     for epoch in range(start, epochs):
         encoder.train()
-        gen = torch.Generator().manual_seed(seed * 100003 + epoch)
+        # a warm start goes on counting, so that it does not repeat the order and crops of the run it starts from
+        gen = torch.Generator().manual_seed(seed * 100003 + epoch + (warm["epoch"] if warm else 0))
         t0, waited, seen, tot = time.time(), 0.0, 0, torch.zeros((), device=device)
         batches = iter(loader(train, True, micro, gen))
         for _ in range(per_epoch):

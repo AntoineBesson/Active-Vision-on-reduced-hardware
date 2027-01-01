@@ -918,3 +918,5 @@ Criterion 2 of the plan asks for +1.0 above the baselines on val, not a tie: the
 - Antoine, 2027-01-01: go for P2 and X3. Then, in this order: (1) if X3 gets close, retrain YOLO26s with our images and teacher, before any val
   read; (2) a wider network, shaped by what the smaller runs taught; (3) a Pareto point on native-size frames, maybe with active vision,
   since the time budget is larger there (~24 ms, baselines ~81.3).
+- Corrected before launch, found in my own re-read: P2 would have replayed the image order and crops of P1's first 30 epochs (the generator is
+  seeded by epoch number). It now goes on counting from epoch 50. The warm start also refuses a run with another image set or crop size.
