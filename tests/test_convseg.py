@@ -218,3 +218,66 @@ def test_encoder_learning_rate_and_config_guards():
 
 def test_conv_parts_stay_out_of_the_envelope():
     assert len(el.conv_parts()) == 2 * 2 * len(ENCODERS) and not set(el.conv_parts()) & set(el.all_parts())
+
+
+def test_deeper_encoder_keeps_the_old_layers_and_folds():
+    from warp_seg.convseg import added_blocks, make_encoder
+
+    torch.manual_seed(0)
+    old, new = make_encoder("repvgg_a1"), make_encoder("repvgg_a1_d2")
+    assert added_blocks("repvgg_a1") == [] and added_blocks("repvgg_a1_d2") == ["stages_2.14", "stages_2.15"]
+    miss, extra = new.load_state_dict(old.state_dict(), strict=False)
+    assert not extra and {k.rsplit(".", k.count(".") - 1)[0] for k in miss} == {"stages_2.14", "stages_2.15"}
+    net = ConvSegNet(warp_hw=(64, 128), frame_hw=FRAME, encoder="repvgg_a1_d2", dec_ch=32)
+    x = torch.rand(2, 3, *FRAME)
+    net.train().logits(x)[0].sum().backward()
+    assert [n for n, p in net.named_parameters() if p.grad is None] == []
+    assert net.encoder.stages_2[15].conv_kxk.bn.weight.grad.abs().sum() > 0  # a zero scale still learns
+    with torch.no_grad():
+        ref = net.eval().logits(x)[0]
+        assert (ref - net.fuse_bn().logits(x)[0]).abs().max() < 1e-3 * ref.abs().max()
+
+
+def test_average_of_the_weights_is_saved_resumed_and_scored(tmp_path):
+    import json
+
+    from scripts import train_warp_seg as tws
+    from tests.test_warp_seg_train import _fake_cityscapes
+    from warp_seg import train as tr
+
+    cs, split = tmp_path / "cs", tmp_path / "split.json"
+    _fake_cityscapes(cs, ["aachen", "zurich"])
+    split.write_text(json.dumps({"train": ["aachen"], "dev": ["zurich"]}))
+
+    def go(run, *more):
+        torch.manual_seed(0)  # the decoder's first weights are drawn before the run sets its own seed
+        tws.main(["train", "--name", "e", "--encoder", "resnet18d", "--dec-ch", "32", "--heights", "64", "--batch", "2",
+                  "--frame-hw", "64,128", "--no-pretrained", "--cityscapes", str(cs), "--split", str(split), "--run-dir",
+                  str(run), "--workers", "0", "--eval-every", "0", "--epochs", "3", "--eval-heights", "64", *more])
+
+    go(tmp_path / "plain")
+    go(tmp_path / "a", "--ema", "0.9")
+    load = lambda p: torch.load(p, weights_only=False)["state_dict"]  # noqa: E731
+    plain, raw, avg = load(tmp_path / "plain/weights.pt"), load(tmp_path / "a/weights.pt"), load(tmp_path / "a/weights_ema.pt")
+    assert all(torch.equal(plain[k], raw[k]) for k in plain)  # averaging does not touch the training
+    assert set(avg) == set(raw) and not torch.equal(avg["cls.weight"], raw["cls.weight"])
+    assert (tmp_path / "a/dev_eval.json").exists() and (tmp_path / "a/dev_eval_ema.json").exists()
+    assert not (tmp_path / "plain/weights_ema.pt").exists()
+
+    real, seen = tr._save_atomic, []
+
+    def stop(obj, path):
+        real(obj, path)
+        seen.append(path.name)
+        if len(seen) == 1:
+            raise KeyboardInterrupt  # the time limit, after epoch 1
+
+    tr._save_atomic = stop
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            go(tmp_path / "b", "--ema", "0.9")
+    finally:
+        tr._save_atomic = real
+    go(tmp_path / "b", "--ema", "0.9")
+    again = load(tmp_path / "b/weights_ema.pt")
+    assert all(torch.allclose(avg[k].float(), again[k].float(), atol=1e-5) for k in avg)

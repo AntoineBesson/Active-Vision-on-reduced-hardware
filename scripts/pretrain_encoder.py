@@ -28,20 +28,30 @@ def cmd_pack(a) -> None:
 
 
 def cmd_train(a) -> None:
-    import timm
+    import hashlib
+
     import torch
 
-    from warp_seg.convseg import ENCODERS
+    from warp_seg.convseg import ENCODERS, added_blocks, make_encoder
     from warp_seg.pretrain import CopyTeacher, pretrain
 
-    enc = timm.create_model(ENCODERS[a.encoder], pretrained=not a.random_init, features_only=True,
-                            out_indices=(-3, -2, -1))
+    config = {"teacher": a.teacher, "init": "random" if a.random_init else ENCODERS.get(a.encoder, a.encoder),
+              "data": json.loads((Path(a.data) / "manifest.json").read_text())["per_source"]}
+    warm = None
+    if a.warm_start:
+        warm = torch.load(a.warm_start, map_location="cpu", weights_only=False)
+        src = warm["config"]
+        if warm["epoch"] != src["epochs"] or any(src[k] != v for k, v in dict(teacher=a.teacher, seed=a.seed).items()):
+            raise SystemExit(f"{a.warm_start}: not a finished run of this teacher and seed (the seed fixes the held-out images)")
+        config.update(init=f"{src['encoder']} after {warm['epoch']} epochs",
+                      init_sha256=hashlib.sha256(Path(a.warm_start).read_bytes()).hexdigest())
+    enc = make_encoder(a.encoder, pretrained=not (a.random_init or warm))
     copier = CopyTeacher(enc.feature_info.channels()[1:], a.teacher, pretrained=not a.random_teacher)
     pretrain(enc, copier, Path(a.data), Path(a.run_dir), "cuda" if torch.cuda.is_available() else "cpu",
              encoder_name=a.encoder, epochs=a.epochs, batch=a.batch, accum=a.accum, lr=a.lr, size=a.size, seed=a.seed,
              warmup_epochs=a.warmup_epochs, workers=a.workers, keep_every=a.keep_every, max_steps=a.max_steps,
-             config={"teacher": a.teacher, "init": "random" if a.random_init else ENCODERS[a.encoder],
-                     "data": json.loads((Path(a.data) / "manifest.json").read_text())["per_source"]})
+             config=config, warm=warm, new_blocks=added_blocks(a.encoder) if warm else (),
+             min_start_cosine=a.min_start_cosine)
 
 
 def main(argv=None) -> None:
@@ -72,6 +82,8 @@ def main(argv=None) -> None:
     t.add_argument("--keep-every", type=int, default=10, help="keep encoder_eNNN.pt every N epochs")
     t.add_argument("--max-steps", type=int, default=None)
     t.add_argument("--random-init", action="store_true", help="do not start from the ImageNet weights")
+    t.add_argument("--warm-start", default="", help="last.pt of a finished run: start from its encoder and projections")
+    t.add_argument("--min-start-cosine", type=float, default=None, help="with --warm-start: stop if it starts below this")
     t.add_argument("--random-teacher", action="store_true", help="tests only")
     t.set_defaults(fn=cmd_train)
     a = p.parse_args(argv)

@@ -99,6 +99,8 @@ class TrainConfig:
     # Self-training (warp_seg.extra): this many teacher-labelled extra images in every batch; sha256 of their index
     extra_per_batch: int = 0
     extra_sha256: str = ""
+    # > 0: also keep a running average of the weights with this decay, written to weights_ema.pt
+    ema: float = 0.0
     max_steps: Optional[int] = None  # smoke tests
     notes: Dict[str, str] = field(default_factory=dict)
 
@@ -115,6 +117,8 @@ class TrainConfig:
             raise ValueError("sgd-crop: ConvSegNet, mode U, no feature teacher, crop sizes multiples of 32")
         if (self.extra_per_batch > 0) != bool(self.extra_sha256) or not 0 <= self.extra_per_batch < self.batch:
             raise ValueError("extra images: fewer than the batch, and with the sha256 of their index")
+        if not 0.0 <= self.ema < 1.0:
+            raise ValueError(f"ema {self.ema} must be in [0, 1)")
         scale = 10.0 if self.loss == "ohem" else 1.0
         if self.lam_smooth is None:
             self.lam_smooth = 0.1 * scale
@@ -288,6 +292,18 @@ def _current_config(old: Dict[str, Any]) -> Dict[str, Any]:
     return {**json.loads(json.dumps(asdict(TrainConfig(name="")))), **old}
 
 
+@torch.no_grad()
+def update_ema(avg: Dict[str, torch.Tensor], model: nn.Module, decay: float, step: int) -> None:
+    """One step of the average of every weight and BatchNorm statistic; the first steps use a shorter memory."""
+    d = min(decay, (1 + step) / (10 + step))
+    now = model.state_dict()
+    keys = [k for k, v in avg.items() if v.is_floating_point()]
+    torch._foreach_lerp_([avg[k] for k in keys], [now[k] for k in keys], 1 - d)
+    for k, v in avg.items():
+        if not v.is_floating_point():
+            v.copy_(now[k])
+
+
 def run_training(cfg: TrainConfig, model: nn.Module, train_set, dev_set, out_dir: Path, device: str,
                  workers: int = 8, log: Callable[[str], None] = print,
                  feat: Optional[nn.Module] = None) -> Dict[str, Any]:
@@ -344,6 +360,7 @@ def run_training(cfg: TrainConfig, model: nn.Module, train_set, dev_set, out_dir
     total = per_epoch * cfg.epochs
     warmup = int(round(cfg.warmup_epochs * per_epoch))
     start_epoch = 0
+    avg = {k: v.detach().clone() for k, v in model.state_dict().items()} if cfg.ema > 0 else None
     ckpt = out_dir / "ckpt_last.pt"
     if ckpt.exists():
         state = torch.load(ckpt, map_location=device, weights_only=False)
@@ -351,6 +368,8 @@ def run_training(cfg: TrainConfig, model: nn.Module, train_set, dev_set, out_dir
         opt.load_state_dict(state["opt"])
         if feat is not None:
             feat.load_state_dict(state["feat"])
+        if avg is not None:
+            avg = {k: state["ema"][k].to(v.device) for k, v in avg.items()}
         start_epoch = int(state["epoch"])
         log(f"[train_warp_seg] {cfg.name}: resuming after epoch {start_epoch}")
     step = start_epoch * per_epoch
@@ -422,6 +441,8 @@ def run_training(cfg: TrainConfig, model: nn.Module, train_set, dev_set, out_dir
                 loss.backward()
                 gn = torch.nn.utils.clip_grad_norm_(trained, float("inf") if crops else cfg.grad_clip)
                 opt.step()
+                if avg is not None:
+                    update_ema(avg, model, cfg.ema, step)
                 loss_sum = loss_sum + loss.detach()  # stays on the GPU: no sync per step
                 n += 1
                 step += 1
@@ -458,7 +479,8 @@ def run_training(cfg: TrainConfig, model: nn.Module, train_set, dev_set, out_dir
             stop = cfg.max_steps is not None and step >= cfg.max_steps
             if epoch_finished:
                 _save_atomic({"model": model.state_dict(), "opt": opt.state_dict(), "epoch": epoch + 1,
-                              "step": step, **({"feat": feat.state_dict()} if feat is not None else {})}, ckpt)
+                              "step": step, **({"feat": feat.state_dict()} if feat is not None else {}),
+                              **({"ema": avg} if avg is not None else {})}, ckpt)
             if cfg.eval_every and epoch_finished and ((epoch + 1) % cfg.eval_every == 0) and not stop:
                 mon = evaluate(model, dev_set, [cfg.eval_height], device, cfg.frame_hw, cfg.bf16,
                                workers=min(workers, 4), log=log)
@@ -472,6 +494,8 @@ def run_training(cfg: TrainConfig, model: nn.Module, train_set, dev_set, out_dir
             f"weights.pt not written")
         return {"done": False, "steps": step, "stopped_early": True}
     model.set_warp_hw(warp_hw(cfg.heights[0], cfg.frame_hw))
+    if avg is not None:  # before weights.pt, which marks the run as finished
+        _save_atomic({"state_dict": avg, "config": conf, "steps": step}, out_dir / "weights_ema.pt")
     _save_atomic({"state_dict": model.state_dict(), "config": conf, "steps": step}, out_dir / "weights.pt")
     log(f"[train_warp_seg] {cfg.name}: done, {step} steps, {(time.time() - t_start) / 3600:.2f} h")
     return {"done": True, "steps": step}

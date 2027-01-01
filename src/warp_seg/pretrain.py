@@ -263,6 +263,38 @@ class CopyTeacher(nn.Module):
         return out / len(self.proj)
 
 
+@torch.no_grad()
+def match_identity(encoder: nn.Module, blocks: Sequence[str], batches) -> None:
+    """Make freshly added RepVGG blocks (``convseg.make_encoder``) pass their input through unchanged: the scale, shift
+    and running statistics of their identity BatchNorm become the mean and spread of what reaches them."""
+    if not blocks:
+        return
+    mods = [encoder.get_submodule(b) for b in blocks]
+    got: Dict[str, Any] = {"n": 0, "s": 0.0, "q": 0.0}
+
+    def hook(_, args):
+        x = args[0].double()
+        got["n"] += x.numel() // x.shape[1]
+        got["s"], got["q"] = got["s"] + x.sum((0, 2, 3)), got["q"] + (x * x).sum((0, 2, 3))
+
+    was, h = encoder.training, mods[0].register_forward_pre_hook(hook)
+    encoder.eval()
+    try:
+        for x in batches:
+            encoder(x)
+    finally:
+        h.remove()
+        encoder.train(was)
+    mean = got["s"] / got["n"]
+    var = (got["q"] / got["n"] - mean ** 2).clamp_min(0)
+    for m in mods:
+        bn = m.identity
+        bn.running_mean.copy_(mean)
+        bn.running_var.copy_(var)
+        bn.weight.copy_((var + bn.eps).sqrt())
+        bn.bias.copy_(mean)
+
+
 def encoder_state(encoder: nn.Module) -> Dict[str, torch.Tensor]:
     return {k: v.detach().cpu().clone() for k, v in encoder.state_dict().items()}
 
@@ -276,8 +308,14 @@ def _save(obj: Any, path: Path) -> None:
 def pretrain(encoder: nn.Module, copier: CopyTeacher, data: Path, run_dir: Path, device: str, *, encoder_name: str,
              epochs: int = 50, batch: int = 512, accum: int = 2, lr: float = 1e-3, weight_decay: float = 0.02, warmup_epochs: float = 2,
              size: int = 256, jitter: float = 0.3, seed: int = 0, workers: int = 4, keep_every: int = 10,
-             holdout: int = 2048, max_steps: Optional[int] = None, config: Optional[dict] = None) -> Dict[str, Any]:
+             holdout: int = 2048, max_steps: Optional[int] = None, config: Optional[dict] = None,
+             warm: Optional[dict] = None, new_blocks: Sequence[str] = (),
+             min_start_cosine: Optional[float] = None) -> Dict[str, Any]:
     """``encoder(x)`` returns the 1/8, 1/16 and 1/32 maps (timm ``features_only``); the last two copy the teacher.
+
+    ``warm``: the ``last.pt`` of a finished run to start from (encoder and copier, new optimiser and schedule);
+    ``new_blocks``: blocks of ``encoder`` that it does not have, started as the identity. The held-out cosine before
+    the first step is logged as epoch 0 and must reach ``min_start_cosine``, else the start went wrong.
 
     One optimiser step = ``batch`` images, in ``accum`` equal parts to fit the memory (BatchNorm sees one part).
     Every epoch: one ``log.jsonl`` line (loss, held-out cosine, images/s, share of time waiting for data)."""
@@ -305,11 +343,11 @@ def pretrain(encoder: nn.Module, copier: CopyTeacher, data: Path, run_dir: Path,
     opt = torch.optim.AdamW([{"params": [p for p in params if p.ndim > 1], "weight_decay": weight_decay},
                              {"params": [p for p in params if p.ndim <= 1], "weight_decay": 0.0}], lr=lr)
     per_epoch = len(kept) // batch
-    total, warm = epochs * per_epoch, max(1, int(warmup_epochs * per_epoch))
+    total, ramp = epochs * per_epoch, max(1, int(warmup_epochs * per_epoch))
 
     def lr_at(step: int) -> float:
-        return lr * (step + 1) / warm if step < warm else \
-            lr * 0.5 * (1 + math.cos(math.pi * (step - warm) / max(1, total - warm)))
+        return lr * (step + 1) / ramp if step < ramp else \
+            lr * 0.5 * (1 + math.cos(math.pi * (step - ramp) / max(1, total - ramp)))
 
     cfg = {"encoder": encoder_name, "epochs": epochs, "batch": batch, "accum": accum, "lr": lr, "size": size, "seed": seed,
            "weight_decay": weight_decay, "warmup_epochs": warmup_epochs, "jitter": jitter, "images": len(kept),
@@ -335,11 +373,33 @@ def pretrain(encoder: nn.Module, copier: CopyTeacher, data: Path, run_dir: Path,
             x = photometric_jitter(x, jitter, gen)
         return ((x - mean) / std).contiguous(memory_format=torch.channels_last)
 
-    if start == 0:  # teacher statistics on the held-out images, once
+    def heldout() -> float:
+        encoder.eval()
+        cos, parts = 0.0, 0
+        with torch.no_grad(), torch.autocast(**amp):
+            for x in loader(val, False, min(batch, 256)):
+                x = prepare(x)
+                cos, parts = cos + copier(x, encoder(x)[-2:], cosine=True).item(), parts + 1
+        return cos / parts
+
+    row: Dict[str, Any] = {}
+    if start == 0 and warm is not None:
+        miss, extra = encoder.load_state_dict(warm["encoder"], strict=False)
+        if extra or any(not k.startswith(tuple(f"{b}." for b in new_blocks)) for k in miss):
+            raise ValueError(f"warm start: missing {miss[:5]}, unexpected {extra[:5]}")
+        copier.load_state_dict(warm["copier"])
+        with torch.autocast(**amp):
+            match_identity(encoder, new_blocks, (prepare(x) for x in loader(val, False, min(batch, 256))))
+        row = {"epoch": 0, "heldout_cosine": heldout()}
+        with open(run_dir / "log.jsonl", "a") as f:
+            f.write(json.dumps(row) + "\n")
+        print("[pretrain] before training: " + json.dumps(row), flush=True)
+        if min_start_cosine is not None and not row["heldout_cosine"] >= min_start_cosine:
+            raise ValueError(f"held-out cosine {row['heldout_cosine']:.4f} at the start, expected {min_start_cosine}")
+    elif start == 0:  # teacher statistics on the held-out images, once
         with torch.autocast(**amp):
             for x in loader(val, False, min(batch, 256)):
                 copier.measure(prepare(x))
-    row: Dict[str, Any] = {}
     for epoch in range(start, epochs):
         encoder.train()
         gen = torch.Generator().manual_seed(seed * 100003 + epoch)
@@ -369,13 +429,7 @@ def pretrain(encoder: nn.Module, copier: CopyTeacher, data: Path, run_dir: Path,
         del batches
         train_loss = tot.item() / seen  # waits for the GPU, so the clock below is honest
         spent = time.time() - t0
-        encoder.eval()
-        cos, parts = 0.0, 0
-        with torch.no_grad(), torch.autocast(**amp):
-            for x in loader(val, False, min(batch, 256)):
-                x = prepare(x)
-                cos, parts = cos + copier(x, encoder(x)[-2:], cosine=True).item(), parts + 1
-        row = {"epoch": epoch + 1, "loss": train_loss, "heldout_cosine": cos / parts, "seconds": spent,
+        row = {"epoch": epoch + 1, "loss": train_loss, "heldout_cosine": heldout(), "seconds": spent,
                "images_per_s": seen * batch / spent, "data_wait": waited / spent, "lr": opt.param_groups[0]["lr"],
                "peak_gib": torch.cuda.max_memory_allocated() / 2 ** 30 if cuda else 0.0}
         with open(run_dir / "log.jsonl", "a") as f:

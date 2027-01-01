@@ -901,3 +901,17 @@ stopped mattering, and X1 and X2 had the same number of steps, so an equal train
 17.6 ms -1.6. 704 is the closest size, found after the result; it is 0.37 ms over bar A, so point A moves there only if Antoine says so.
 "Best baseline no slower than us" (79.4 up to 18 ms) would flatter 864 (-0.3): not used, a YOLO26s between 768 and 1024 would fill that step.
 Criterion 2 of the plan asks for +1.0 above the baselines on val, not a tie: the wins 79.4 / 80.8 are the entry ticket to Gate 3.
+
+## Next run, written before it is launched: P2 then X3 (waits for Antoine)
+- P2: encoder `repvgg_a1_d2` = RepVGG-A1 with 2 more stage-2 blocks (16 instead of 14). Starts from P1's `last.pt` (epoch 50, encoder and
+  projections); the new blocks start as the identity, so the held-out cosine before the first step must be >= 0.645 (P1: 0.655), else the
+  job stops. 30 more epochs, same data and teacher, peak learning rate 5e-4 (P1: 1e-3), 1 warm-up epoch.
+- X3 = X2's settings with that encoder, plus an average of the weights (decay 0.9998). Training itself does not see the average. Both versions
+  are scored; the AVERAGED one is X3's score (fixed here, not picked afterwards).
+- Three things change (size, more pretraining, averaging); only averaging can be separated, from the two files of the same run.
+- Reading on dev, against X2 (640: 77.64, 704: 78.52, 864: 79.13). Point A stays 640 and its bars stay 79.4 / stop < 78.1. 864 replaces 896 as
+  point B (same score, less time; chosen on dev after X2, before X3), bars unchanged: 80.8 / stop < 79.7.
+  - >= +1.0 at 640 or 864: kept, X3 is the new base, next step discussed with the final training on all 18 cities.
+  - < +0.5 at both: two layers and more epochs of the same images are not the way; X2 stays and only data or the final training is left.
+  - Between: kept only if the T4 time holds the limits.
+- T4 time, estimated ~11.1-11.2 ms PyTorch at 640 and ~17.9 at 864 (limits 11.3 and 18.1): to be measured before any claim.

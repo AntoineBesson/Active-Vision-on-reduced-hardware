@@ -89,7 +89,7 @@ def cmd_train(a) -> None:
                       epochs=a.epochs, batch=a.batch, lr_backbone=a.lr_backbone, lr_head=a.lr_head,
                       layer_decay=a.layer_decay, weight_decay=a.weight_decay, warmup_epochs=a.warmup_epochs,
                       seed=a.seed, pretrained=not a.no_pretrained, eval_every=a.eval_every,
-                      extra_per_batch=a.extra_per_batch if a.extra_images else 0, extra_sha256=extra_sha,
+                      extra_per_batch=a.extra_per_batch if a.extra_images else 0, extra_sha256=extra_sha, ema=a.ema,
                       max_steps=a.max_steps, frame_hw=tuple(_ints(a.frame_hw)),
                       geometry_aware=not a.no_geometry, loss=a.loss, lam_smooth=a.lam_smooth, lam_ent=a.lam_ent,
                       alpha_hold_epochs=a.alpha_hold_epochs, alpha_full_epoch=a.alpha_full_epoch,
@@ -128,13 +128,14 @@ def cmd_train(a) -> None:
                                 pretrained=cfg.pretrained)
     res = run_training(cfg, model, train_set, dev_set, Path(a.run_dir), _device(), workers=a.workers, feat=feat)
     if a.eval_heights and res.get("done"):
-        cmd_eval(argparse.Namespace(run_dir=a.run_dir, cityscapes=a.cityscapes, split=a.split, cache_dir=a.cache_dir,
-                                    heights=a.eval_heights, workers=a.workers, limit=None, out=None))
+        for f in ("weights.pt", "weights_ema.pt") if cfg.ema > 0 else ("weights.pt",):
+            cmd_eval(argparse.Namespace(run_dir=a.run_dir, cityscapes=a.cityscapes, split=a.split, cache_dir=a.cache_dir,
+                                        heights=a.eval_heights, workers=a.workers, limit=None, out=None, weights=f))
 
 
 def cmd_eval(a) -> None:
     run = Path(a.run_dir)
-    w = torch.load(run / "weights.pt", map_location="cpu", weights_only=False)
+    w = torch.load(run / a.weights, map_location="cpu", weights_only=False)
     c = w["config"]
     cfg = TrainConfig(**{k: v for k, v in c.items() if k in TrainConfig.__dataclass_fields__})
     model = _model(cfg, pretrained=False)
@@ -144,7 +145,7 @@ def cmd_eval(a) -> None:
     dev_set = CityscapesFine(a.cityscapes, split["dev"], cache_dir=Path(a.cache_dir) if a.cache_dir else None)
     res = evaluate(model, dev_set, _ints(a.heights), _device(), cfg.frame_hw, cfg.bf16, workers=a.workers,
                    limit=a.limit)
-    out = Path(a.out) if a.out else run / "dev_eval.json"
+    out = Path(a.out) if a.out else run / a.weights.replace("weights", "dev_eval").replace(".pt", ".json")
     out.write_text(json.dumps({"run": cfg.name, "dev_cities": split["dev"], "frames": len(dev_set),
                                "steps": w.get("steps"), "heights": res}, indent=1))
     print(f"wrote {out}")
@@ -223,6 +224,7 @@ def main(argv=None) -> None:
     t.add_argument("--teacher-cache", default=None, help="Task 6: distil from this scripts.cache_teacher folder")
     t.add_argument("--extra-images", default="", help="also train on this folder of scripts.pseudo_label")
     t.add_argument("--extra-per-batch", type=int, default=6, help="used only with --extra-images")
+    t.add_argument("--ema", type=float, default=0.0, help="also average the weights with this decay (weights_ema.pt)")
     t.add_argument("--lam-kd", type=float, default=1.0, help="used only with --teacher-cache (pre-registered 1.0)")
     t.add_argument("--kd-temp", type=float, default=2.0, help="pre-registered 2.0")
     t.add_argument("--run-dir", required=True)
@@ -235,6 +237,7 @@ def main(argv=None) -> None:
     e.add_argument("--split", default=None)
     e.add_argument("--heights", default="384,416,448,512,576,768,1024")
     e.add_argument("--workers", type=int, default=4)
+    e.add_argument("--weights", default="weights.pt", choices=["weights.pt", "weights_ema.pt"])
     e.add_argument("--limit", type=int, default=None)
     e.add_argument("--out", default=None)
     e.set_defaults(fn=cmd_eval)

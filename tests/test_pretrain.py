@@ -208,3 +208,30 @@ def test_accumulated_step_equals_the_full_batch():
 def test_smoke_leaves_no_weights(packed, tmp_path):
     _, row = _go(packed[0], tmp_path / "s", 4, max_steps=2, accum=2)
     assert row["epoch"] == 1 and not list((tmp_path / "s").glob("*.pt"))
+
+
+def test_warm_start_with_added_layers_begins_where_the_old_run_ended(packed, tmp_path):
+    from warp_seg.convseg import added_blocks, make_encoder
+
+    def go(name, run, **kw):
+        torch.manual_seed(0)
+        enc = make_encoder(name)
+        cop = pt.CopyTeacher(enc.feature_info.channels()[1:], TEACHER, pretrained=False, **SMALL)
+        torch.manual_seed(1)
+        for p in cop._teacher[0].parameters():
+            torch.nn.init.normal_(p, std=0.05)
+        return enc, pt.pretrain(enc, cop, packed[0], run, "cpu", encoder_name=name, batch=4, size=64, workers=0,
+                                keep_every=1, **kw)
+
+    _, end = go("repvgg_a1", tmp_path / "old", epochs=1)
+    last = torch.load(tmp_path / "old/last.pt", weights_only=False)
+    new = dict(epochs=2, lr=1e-4, warm=last, new_blocks=added_blocks("repvgg_a1_d2"))
+    enc, _ = go("repvgg_a1_d2", tmp_path / "new", **new, min_start_cosine=end["heldout_cosine"] - 0.01)
+    log = [json.loads(line) for line in (tmp_path / "new/log.jsonl").read_text().splitlines()]
+    assert [r["epoch"] for r in log] == [0, 1, 2]
+    assert abs(log[0]["heldout_cosine"] - end["heldout_cosine"]) < 1e-3
+    assert enc.stages_2[15].conv_kxk.bn.weight.abs().sum() > 0  # the new layers learn
+    with pytest.raises(ValueError, match="at the start"):
+        go("repvgg_a1_d2", tmp_path / "low", **new, min_start_cosine=1.0)
+    with pytest.raises(ValueError, match="warm start"):
+        go("repvgg_a1_d2", tmp_path / "bad", epochs=1, warm=last)

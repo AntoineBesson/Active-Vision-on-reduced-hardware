@@ -10,6 +10,7 @@ Same frame-in / labels-out contract as ``WarpDINOv3SegNet``, so both are timed b
 
 from __future__ import annotations
 
+import copy
 from typing import Dict, List, Optional, Tuple
 
 import torch
@@ -19,7 +20,7 @@ import torch.nn.functional as F
 from .frontend import StaticWarp, UniformView, WarpOut, horizon_prior, unwarp_labels
 from .model import IMAGENET_MEAN, IMAGENET_STD, conv_bn_act, fuse_conv_bn_sequential
 
-__all__ = ["ConvSegNet", "ENCODERS"]
+__all__ = ["ConvSegNet", "ENCODERS", "DEEPER", "make_encoder", "added_blocks"]
 
 #: short name -> timm model with public ImageNet weights
 ENCODERS = {
@@ -29,6 +30,38 @@ ENCODERS = {
     "repvgg_a1": "repvgg_a1.rvgg_in1k",
     "hgnetv2_b4": "hgnetv2_b4.ssld_stage2_ft_in1k",
 }
+#: a RepVGG encoder with more blocks at the end of one stage: (encoder, stage, number of added blocks)
+DEEPER = {"repvgg_a1_d2": ("repvgg_a1", "stages_2", 2)}
+
+
+def make_encoder(name: str, pretrained: bool = False) -> nn.Module:
+    """timm ``features_only`` network giving 1/8, 1/16 and 1/32. The blocks added by ``DEEPER`` start with their two
+    convolution branches at zero, so only their identity branch acts (``pretrain.match_identity`` makes that exact)."""
+    import timm
+
+    base, stage, extra = DEEPER.get(name, (name, None, 0))
+    if base not in ENCODERS:
+        raise ValueError(f"encoder {name!r} not in {sorted([*ENCODERS, *DEEPER])}")
+    net = timm.create_model(ENCODERS[base], pretrained=pretrained, features_only=True, out_indices=(-3, -2, -1))
+    for _ in range(extra):
+        blocks = getattr(net, stage)
+        new = copy.deepcopy(blocks[-1])
+        for m in new.modules():
+            if hasattr(m, "reset_parameters"):
+                m.reset_parameters()
+        nn.init.zeros_(new.conv_kxk.bn.weight)
+        nn.init.zeros_(new.conv_1x1.bn.weight)
+        blocks.append(new)
+    return net
+
+
+def added_blocks(name: str) -> List[str]:
+    """Module names of the blocks ``DEEPER`` adds to this encoder."""
+    if name not in DEEPER:
+        return []
+    base, stage, extra = DEEPER[name]
+    n = len(getattr(make_encoder(base), stage))
+    return [f"{stage}.{n + i}" for i in range(extra)]
 
 
 class Context(nn.Module):
@@ -54,12 +87,8 @@ class ConvSegNet(nn.Module):
                  num_classes: int = 19, pretrained: bool = False,
                  prior: Optional[Tuple[torch.Tensor, torch.Tensor]] = None):
         super().__init__()
-        import timm
-
         if mode not in ("U", "W1"):
             raise ValueError(f"ConvSegNet: mode {mode!r} not in U, W1")
-        if encoder not in ENCODERS:
-            raise ValueError(f"encoder {encoder!r} not in {sorted(ENCODERS)}")
         self.mode, self.encoder_name, self.dec_ch = mode, encoder, int(dec_ch)
         self.frame_hw = tuple(int(v) for v in frame_hw)
         self.warp_hw = tuple(int(v) for v in warp_hw)
@@ -74,8 +103,7 @@ class ConvSegNet(nn.Module):
         self.keep_features, self.kept = False, None  # training: the features a teacher is compared with
         self.register_buffer("mean", torch.tensor(IMAGENET_MEAN).view(1, 3, 1, 1), persistent=False)
         self.register_buffer("std", torch.tensor(IMAGENET_STD).view(1, 3, 1, 1), persistent=False)
-        self.encoder = timm.create_model(ENCODERS[encoder], pretrained=pretrained, features_only=True,
-                                         out_indices=(-3, -2, -1))
+        self.encoder = make_encoder(encoder, pretrained)
         if self.encoder.feature_info.reduction() != [8, 16, 32]:
             raise ValueError(f"{encoder}: features at 1/{self.encoder.feature_info.reduction()}, need 1/8, 1/16, 1/32")
         c8, c16, c32 = self.encoder.feature_info.channels()
