@@ -847,3 +847,23 @@ Base network (X1's), PyTorch / TensorRT ms:
 - 1202734, P1: from ~/avrh-ws23 at c3e742c, same variables as 1186738. It resumes after epoch 17, with 33 epochs (about 30 h) left.
 - 1202735: P1 resume, afterany:1202734.
 - 1202736, X2: afterok:1202735, from ~/avrh-ws24 at 70deb6a. It uses X1's variables except NAME=X2 and --encoder-weights P1/encoder_e050.pt. It scores dev only, no official val.
+
+### X2 result (1 Jan 2027)
+
+- 1202734 (P1) COMPLETED 31 Dec 22:31 CET: epoch 50, heldout cosine 0.655.
+- 1202735 (resume) COMPLETED in 2 s, with nothing left to do.
+- 1202736 (X2) COMPLETED 1 Jan 11:31 CET, after 9 h 00 min on nodemm05.
+- Dev only: results/warp_seg/diagnosis/X2_dev_eval.json.
+
+| height | X1 | X2 | X2 - X1 |
+|---|---|---|---|
+| 512 | 75.40 | 76.74 | +1.34 |
+| 640 | 76.30 | 77.64 | +1.33 |
+| 768 | 77.44 | 78.81 | +1.38 |
+| 896 | 77.48 | 79.14 | +1.66 |
+| 1024 | 75.23 | 77.07 | +1.84 |
+
+- Truck X1 / X2: 44.4 / 51.6 at 640, 43.0 / 56.0 at 896.
+- Bus X1 / X2: 73.8 / 83.2 at 640, 74.2 / 82.3 at 896.
+- Train X1 / X2: 84.6 / 91.8 at 896.
+- Terrain is the only class that drops by more than 1 point: -1.4 at both sizes.
