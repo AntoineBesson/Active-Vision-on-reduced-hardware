@@ -938,3 +938,5 @@ input for the same estimated T4 time. Ceilings: `tiles_K` (perfect choice of K o
 - The pretraining job refuses `CHECK_TEACHER` together with another encoder.
 - Found on a cluster CPU node (E5-2643 v4, torch 2.14.1): the CPU backward pass of RepVGG in the channels-last layout crashes, so the new warm-start
   test could have ended P2 before it started. That layout is now used on the GPU only; the GPU path is unchanged.
+- Antoine, 2027-01-01 (22:39): P2 and X3 unchanged; the Muon optimizer instead of AdamW is agreed as a later try for the pretraining. Reusing
+  X2's deep layers across video frames is tested in another thread.
