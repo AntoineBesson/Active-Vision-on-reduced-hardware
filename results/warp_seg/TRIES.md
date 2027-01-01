@@ -920,3 +920,12 @@ Criterion 2 of the plan asks for +1.0 above the baselines on val, not a tie: the
   since the time budget is larger there (~24 ms, baselines ~81.3).
 - Corrected before launch, found in my own re-read: P2 would have replayed the image order and crops of P1's first 30 epochs (the generator is
   seeded by epoch number). It now goes on counting from epoch 50. The warm start also refuses a run with another image set or crop size.
+
+## Second look (active vision) on X2, written before it is run (waits for Antoine; P100, dev cities, no training)
+`scripts/second_look.py`: whole frame at 640, then part of it again closer up (scale of 896 or 1024). `gain` = against X2 simply run on a larger
+input for the same estimated T4 time. Ceilings: `tiles_K` (perfect choice of K of 16 tiles, uses the labels) and `pixel_oracle`.
+- `band` or `band_mean` gains >= +0.5 without any training: build and train the two-look network.
+- Else `tiles_4` or `band_ctx` gains >= +1.0: there is something to win; a trained version gets a design and its own gate.
+- Else, both under +1.0 even with a perfect choice: a second look at this budget is dropped, native size is left to a wider network.
+- Limits: bands were placed from an earlier result on the same dev cities; X2 never trained at 1024 (it loses 2 points there); times are
+  straight-line estimates and leave out the cost of cutting and pasting; the tile choice uses labels, so no method reaches it.
