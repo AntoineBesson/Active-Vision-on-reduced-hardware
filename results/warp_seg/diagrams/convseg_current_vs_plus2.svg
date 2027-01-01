@@ -1,0 +1,195 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 860" width="1200" height="860" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#555"/>
+    </marker>
+    <style>
+      .box { fill: #f4f6f9; stroke: #7a8696; stroke-width: 1.2; rx: 8; }
+      .enc { fill: #e6eefb; stroke: #4a6fa5; }
+      .dec { fill: #eaf6ee; stroke: #4c9a6a; }
+      .io  { fill: #f7f2e8; stroke: #a08a5a; }
+      .blk { fill: #4a6fa5; }
+      .blk0 { fill: #23416b; }
+      .new { fill: #e8772e; }
+      .t  { font-size: 13px; fill: #1d2530; }
+      .tb { font-size: 14px; font-weight: bold; fill: #1d2530; }
+      .ts { font-size: 11px; fill: #4b5563; }
+      .tm { font-size: 11px; fill: #1f5f3a; font-weight: bold; }
+      .tn { font-size: 11px; fill: #b4541a; font-weight: bold; }
+      .h  { font-size: 18px; font-weight: bold; fill: #111; }
+      .ln { stroke: #555; stroke-width: 1.4; fill: none; }
+    </style>
+  </defs>
+  <rect x="0" y="0" width="1200" height="860" fill="#ffffff"/>
+
+  <text x="20" y="28" class="h">ConvSegNet (U mode, RepVGG-A1, decoder 128). Times: T4, height 640, PyTorch / TensorRT ms</text>
+
+  <!-- ================= PANEL 1: current (X2) ================= -->
+  <g transform="translate(0,45)">
+    <text x="20" y="22" class="tb">Current network (X1, X2): 14 blocks at 1/16 — measured total 10.54 / 6.61 ms</text>
+
+    <!-- encoder row -->
+    <rect x="20" y="45" width="110" height="80" class="box io"/>
+    <text x="30" y="68" class="t">frame</text><text x="30" y="84" class="ts">1024×2048</text>
+    <text x="30" y="100" class="ts">resize to 640×1280</text><text x="30" y="114" class="ts">+ normalise</text>
+
+    <rect x="150" y="45" width="80" height="80" class="box enc"/>
+    <text x="160" y="68" class="t">stem</text><text x="160" y="84" class="ts">3→64, /2</text>
+    <rect x="160" y="96" width="14" height="14" class="blk0"/>
+
+    <rect x="250" y="45" width="90" height="80" class="box enc"/>
+    <text x="260" y="68" class="t">stage 0</text><text x="260" y="84" class="ts">64 ch, 1/4</text>
+    <rect x="260" y="96" width="14" height="14" class="blk0"/><rect x="278" y="96" width="14" height="14" class="blk"/>
+
+    <rect x="360" y="45" width="120" height="80" class="box enc"/>
+    <text x="370" y="68" class="t">stage 1</text><text x="370" y="84" class="ts">128 ch, 1/8</text>
+    <rect x="370" y="96" width="14" height="14" class="blk0"/><rect x="388" y="96" width="14" height="14" class="blk"/>
+    <rect x="406" y="96" width="14" height="14" class="blk"/><rect x="424" y="96" width="14" height="14" class="blk"/>
+
+    <rect x="500" y="45" width="370" height="80" class="box enc"/>
+    <text x="510" y="68" class="t">stage 2: 14 RepVGG blocks</text><text x="510" y="84" class="ts">256 ch, 1/16 (40×80 at 640) — 37% of the time</text>
+    <g>
+      <rect x="510" y="96" width="14" height="14" class="blk0"/>
+      <rect x="528" y="96" width="14" height="14" class="blk"/><rect x="546" y="96" width="14" height="14" class="blk"/>
+      <rect x="564" y="96" width="14" height="14" class="blk"/><rect x="582" y="96" width="14" height="14" class="blk"/>
+      <rect x="600" y="96" width="14" height="14" class="blk"/><rect x="618" y="96" width="14" height="14" class="blk"/>
+      <rect x="636" y="96" width="14" height="14" class="blk"/><rect x="654" y="96" width="14" height="14" class="blk"/>
+      <rect x="672" y="96" width="14" height="14" class="blk"/><rect x="690" y="96" width="14" height="14" class="blk"/>
+      <rect x="708" y="96" width="14" height="14" class="blk"/><rect x="726" y="96" width="14" height="14" class="blk"/>
+      <rect x="744" y="96" width="14" height="14" class="blk"/>
+    </g>
+
+    <rect x="890" y="45" width="100" height="80" class="box enc"/>
+    <text x="900" y="68" class="t">stage 3</text><text x="900" y="84" class="ts">1280 ch, 1/32</text>
+    <rect x="900" y="96" width="14" height="14" class="blk0"/>
+
+    <rect x="1010" y="45" width="170" height="80" class="box dec"/>
+    <text x="1020" y="68" class="t">context</text><text x="1020" y="84" class="ts">1×1 →128, 3 max pools 5×5</text>
+    <text x="1020" y="100" class="ts">+ global mean, 1×1 merge</text>
+
+    <path d="M130,85 L148,85" class="ln" marker-end="url(#ar)"/>
+    <path d="M230,85 L248,85" class="ln" marker-end="url(#ar)"/>
+    <path d="M340,85 L358,85" class="ln" marker-end="url(#ar)"/>
+    <path d="M480,85 L498,85" class="ln" marker-end="url(#ar)"/>
+    <path d="M870,85 L888,85" class="ln" marker-end="url(#ar)"/>
+    <path d="M990,85 L1008,85" class="ln" marker-end="url(#ar)"/>
+
+    <!-- times, encoder -->
+    <text x="30" y="142" class="tm">0.55 / 0.55</text>
+    <path d="M150,136 L480,136" stroke="#1f5f3a" stroke-width="1"/><text x="255" y="150" class="tm">3.33 / 1.13</text>
+    <text x="640" y="142" class="tm">3.90 / 2.36</text>
+    <path d="M890,136 L1180,136" stroke="#1f5f3a" stroke-width="1"/><text x="990" y="150" class="tm">0.68 / 0.32</text>
+
+    <!-- decoder row -->
+    <rect x="590" y="190" width="230" height="64" class="box dec"/>
+    <text x="600" y="212" class="t">up ×2 + lat16 (1×1) → fuse16</text><text x="600" y="228" class="ts">3×3, 128 ch, at 1/16</text>
+    <rect x="330" y="190" width="230" height="64" class="box dec"/>
+    <text x="340" y="212" class="t">up ×2 + lat8 (1×1) → fuse8</text><text x="340" y="228" class="ts">3×3, 128 ch, at 1/8</text>
+    <rect x="170" y="190" width="130" height="64" class="box dec"/>
+    <text x="180" y="212" class="t">classes</text><text x="180" y="228" class="ts">1×1, 128 → 19</text>
+    <rect x="20" y="190" width="130" height="64" class="box io"/>
+    <text x="30" y="212" class="t">upsample to</text><text x="30" y="228" class="ts">1024×2048 + argmax</text>
+
+    <path d="M1095,125 L1095,222 L822,222" class="ln" marker-end="url(#ar)"/><text x="1000" y="216" class="ts">1/32</text>
+    <path d="M780,125 L780,188" class="ln" marker-end="url(#ar)"/><text x="786" y="170" class="ts">f16 skip</text>
+    <path d="M440,125 L440,188" class="ln" marker-end="url(#ar)"/><text x="446" y="170" class="ts">f8 skip</text>
+    <path d="M590,222 L562,222" class="ln" marker-end="url(#ar)"/>
+    <path d="M330,222 L302,222" class="ln" marker-end="url(#ar)"/>
+    <path d="M170,222 L152,222" class="ln" marker-end="url(#ar)"/>
+
+    <text x="390" y="272" class="tm">decoder + classes 0.79 / 0.34</text>
+    <text x="20" y="272" class="tm">1.28 / 1.06</text>
+  </g>
+
+  <!-- ================= PANEL 2: new (+2 blocks) ================= -->
+  <g transform="translate(0,380)">
+    <rect x="8" y="0" width="1184" height="346" fill="none" stroke="#e8772e" stroke-width="1.2" stroke-dasharray="6 4" rx="10"/>
+    <text x="20" y="22" class="tb">New network: 16 blocks at 1/16 (two new blocks in orange, at the end of stage 2, before the f16 skip)</text>
+
+    <rect x="20" y="45" width="110" height="80" class="box io"/>
+    <text x="30" y="68" class="t">frame</text><text x="30" y="84" class="ts">1024×2048</text>
+    <text x="30" y="100" class="ts">resize to 640×1280</text><text x="30" y="114" class="ts">+ normalise</text>
+
+    <rect x="150" y="45" width="80" height="80" class="box enc"/>
+    <text x="160" y="68" class="t">stem</text><text x="160" y="84" class="ts">3→64, /2</text>
+    <rect x="160" y="96" width="14" height="14" class="blk0"/>
+
+    <rect x="250" y="45" width="90" height="80" class="box enc"/>
+    <text x="260" y="68" class="t">stage 0</text><text x="260" y="84" class="ts">64 ch, 1/4</text>
+    <rect x="260" y="96" width="14" height="14" class="blk0"/><rect x="278" y="96" width="14" height="14" class="blk"/>
+
+    <rect x="360" y="45" width="120" height="80" class="box enc"/>
+    <text x="370" y="68" class="t">stage 1</text><text x="370" y="84" class="ts">128 ch, 1/8</text>
+    <rect x="370" y="96" width="14" height="14" class="blk0"/><rect x="388" y="96" width="14" height="14" class="blk"/>
+    <rect x="406" y="96" width="14" height="14" class="blk"/><rect x="424" y="96" width="14" height="14" class="blk"/>
+
+    <rect x="500" y="45" width="370" height="80" class="box enc" style="stroke:#e8772e;stroke-width:2"/>
+    <text x="510" y="68" class="t">stage 2: 14 + 2 RepVGG blocks</text><text x="510" y="84" class="ts">256 ch, 1/16 (40×80 at 640)</text>
+    <g>
+      <rect x="510" y="96" width="14" height="14" class="blk0"/>
+      <rect x="528" y="96" width="14" height="14" class="blk"/><rect x="546" y="96" width="14" height="14" class="blk"/>
+      <rect x="564" y="96" width="14" height="14" class="blk"/><rect x="582" y="96" width="14" height="14" class="blk"/>
+      <rect x="600" y="96" width="14" height="14" class="blk"/><rect x="618" y="96" width="14" height="14" class="blk"/>
+      <rect x="636" y="96" width="14" height="14" class="blk"/><rect x="654" y="96" width="14" height="14" class="blk"/>
+      <rect x="672" y="96" width="14" height="14" class="blk"/><rect x="690" y="96" width="14" height="14" class="blk"/>
+      <rect x="708" y="96" width="14" height="14" class="blk"/><rect x="726" y="96" width="14" height="14" class="blk"/>
+      <rect x="744" y="96" width="14" height="14" class="blk"/>
+      <rect x="766" y="96" width="14" height="14" class="new"/><rect x="784" y="96" width="14" height="14" class="new"/>
+    </g>
+    <text x="806" y="108" class="tn">+2</text>
+
+    <rect x="890" y="45" width="100" height="80" class="box enc"/>
+    <text x="900" y="68" class="t">stage 3</text><text x="900" y="84" class="ts">1280 ch, 1/32</text>
+    <rect x="900" y="96" width="14" height="14" class="blk0"/>
+
+    <rect x="1010" y="45" width="170" height="80" class="box dec"/>
+    <text x="1020" y="68" class="t">context</text><text x="1020" y="84" class="ts">1×1 →128, 3 max pools 5×5</text>
+    <text x="1020" y="100" class="ts">+ global mean, 1×1 merge</text>
+
+    <path d="M130,85 L148,85" class="ln" marker-end="url(#ar)"/>
+    <path d="M230,85 L248,85" class="ln" marker-end="url(#ar)"/>
+    <path d="M340,85 L358,85" class="ln" marker-end="url(#ar)"/>
+    <path d="M480,85 L498,85" class="ln" marker-end="url(#ar)"/>
+    <path d="M870,85 L888,85" class="ln" marker-end="url(#ar)"/>
+    <path d="M990,85 L1008,85" class="ln" marker-end="url(#ar)"/>
+
+    <text x="30" y="142" class="tm">0.55 / 0.55</text>
+    <path d="M150,136 L480,136" stroke="#1f5f3a" stroke-width="1"/><text x="255" y="150" class="tm">3.33 / 1.13</text>
+    <text x="600" y="142" class="tn">3.90 / 2.36 + about 0.6 / 0.35</text>
+    <path d="M890,136 L1180,136" stroke="#1f5f3a" stroke-width="1"/><text x="990" y="150" class="tm">0.68 / 0.32</text>
+
+    <rect x="590" y="190" width="230" height="64" class="box dec"/>
+    <text x="600" y="212" class="t">up ×2 + lat16 (1×1) → fuse16</text><text x="600" y="228" class="ts">3×3, 128 ch, at 1/16</text>
+    <rect x="330" y="190" width="230" height="64" class="box dec"/>
+    <text x="340" y="212" class="t">up ×2 + lat8 (1×1) → fuse8</text><text x="340" y="228" class="ts">3×3, 128 ch, at 1/8</text>
+    <rect x="170" y="190" width="130" height="64" class="box dec"/>
+    <text x="180" y="212" class="t">classes</text><text x="180" y="228" class="ts">1×1, 128 → 19</text>
+    <rect x="20" y="190" width="130" height="64" class="box io" style="stroke:#e8772e;stroke-width:2"/>
+    <text x="30" y="212" class="t">halfout: upsample</text><text x="30" y="228" class="ts">argmax at 512×1024,</text><text x="30" y="242" class="ts">labels doubled</text>
+
+    <path d="M1095,125 L1095,222 L822,222" class="ln" marker-end="url(#ar)"/><text x="1000" y="216" class="ts">1/32</text>
+    <path d="M780,125 L780,188" class="ln" marker-end="url(#ar)"/><text x="786" y="170" class="ts">f16 skip</text>
+    <path d="M440,125 L440,188" class="ln" marker-end="url(#ar)"/><text x="446" y="170" class="ts">f8 skip</text>
+    <path d="M590,222 L562,222" class="ln" marker-end="url(#ar)"/>
+    <path d="M330,222 L302,222" class="ln" marker-end="url(#ar)"/>
+    <path d="M170,222 L152,222" class="ln" marker-end="url(#ar)"/>
+
+    <text x="390" y="272" class="tm">decoder + classes 0.79 / 0.34</text>
+    <text x="20" y="272" class="tn">1.28 / 1.06 − 0.65 / 1.22</text>
+
+    <text x="20" y="300" class="tb" style="fill:#b4541a">Estimated total at 640: about 11.1 / 7.0 ms with the full-size output, about 10.5 / 5.7 ms with halfout (bars 11.3 / 7.75)</text>
+    <text x="20" y="320" class="ts">Encoder 12.8 M → about 14.1 M parameters (+1.3 M). At 896 the two blocks cost about +1.1 / +0.7 ms, so 896 with halfout would be about 18.5 ms in PyTorch,</text>
+    <text x="20" y="336" class="ts">over the 18.1 bar: point B would need 864 (dev 79.13, time not measured yet) or a smaller output.</text>
+  </g>
+
+  <!-- legend / notes -->
+  <g transform="translate(0,742)">
+    <rect x="20" y="4" width="14" height="14" class="blk0"/><text x="40" y="16" class="ts">first block of a stage: stride 2, 3×3 + 1×1 branches</text>
+    <rect x="340" y="4" width="14" height="14" class="blk"/><text x="360" y="16" class="ts">RepVGG block: 3×3 + 1×1 + identity branches, merged into one 3×3 conv for inference</text>
+    <rect x="860" y="4" width="14" height="14" class="new"/><text x="880" y="16" class="ts">new block, same shape (256 → 256)</text>
+    <text x="20" y="44" class="ts">Measured times: T4 profile prof-s1 (results/warp_seg/convnet_profile). Orange times are estimates, not measured: stage 2 costs 3.90 / 2.36 ms for 13 blocks of 256 ch plus one stride-2 block,</text>
+    <text x="20" y="60" class="ts">so a 256-ch block at 1/16 is about 0.29 / 0.18 ms at 640. A new block can start as a near pass-through (its 3×3 and 1×1 BatchNorm scales set to 0, only the identity branch left); its input is</text>
+    <text x="20" y="76" class="ts">already ≥ 0 after the previous ReLU, so the new encoder starts close to X2's, and pretraining can continue from P1 encoder_e050.pt rather than start again.</text>
+    <text x="20" y="100" class="ts">Drawn 1 Jan 2027 from src/warp_seg/convseg.py and timm repvgg_a1 (stages of 2, 4, 14, 1 blocks; 64, 128, 256, 1280 channels).</text>
+  </g>
+</svg>
