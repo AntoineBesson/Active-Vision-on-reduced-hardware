@@ -867,3 +867,14 @@ Base network (X1's), PyTorch / TensorRT ms:
 - Bus X1 / X2: 73.8 / 83.2 at 640, 74.2 / 82.3 at 896.
 - Train X1 / X2: 84.6 / 91.8 at 896.
 - Terrain is the only class that drops by more than 1 point: -1.4 at both sizes.
+
+**Reading of X2 by the rules written before it.** X2 - X1 = +1.33 at 640 and +1.66 at 896, both >= 1.0: longer pretraining pays and X2
+replaces X1. Gate 2 still fails on dev: 0.46 and 0.56 under the stops (78.1 / 79.7), 1.76 and 1.66 under the wins (79.4 / 80.8).
+Of the gain, truck + bus + train give 0.95 of 1.33 at 640 and 1.49 of 1.66 at 896; the 16 other classes average +0.45 and +0.2.
+Post hoc range for X2 on val, same readings as for X1 (not read): 77.4-78.3 at 640, 78.4-80.2 at 896. No longer clearly under the
+stops, still under the wins. One seed.
+### X2 diagnosis, rule written before it is run (P100, no training, dev + training frames only)
+Heights 640, 704, 864, 896. X1 had train 84.1 / dev 76.2 at 640 and 85.7 / 77.5 at 896 (gap 7.9 and 8.2).
+- Train score up by >= 1 and gap still >= 7: generalisation is still the limit -> more pretraining or data, same network.
+- Train score up by < 0.5 and gap smaller than X1's by >= 0.8: the network is too small -> 2 more stage-2 layers, point B moved to 864.
+- Anything else: undecided, both are discussed.
