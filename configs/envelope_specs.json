@@ -1,0 +1,668 @@
+{
+ "ddrnet23": {
+  "backbone": {
+   "align_corners": false,
+   "channels": 64,
+   "in_channels": 3,
+   "init_cfg": {
+    "checkpoint": "pretrained/ddrnet23_in1k_mmseg.pth",
+    "type": "Pretrained"
+   },
+   "norm_cfg": {
+    "requires_grad": true,
+    "type": "SyncBN"
+   },
+   "ppm_channels": 128,
+   "type": "DDRNet"
+  },
+  "data_preprocessor": {
+   "bgr_to_rgb": true,
+   "mean": [
+    123.675,
+    116.28,
+    103.53
+   ],
+   "pad_val": 0,
+   "seg_pad_val": 255,
+   "size": [
+    1024,
+    1024
+   ],
+   "std": [
+    58.395,
+    57.12,
+    57.375
+   ],
+   "type": "SegDataPreProcessor"
+  },
+  "decode_head": {
+   "align_corners": false,
+   "channels": 128,
+   "dropout_ratio": 0.0,
+   "in_channels": 256,
+   "loss_decode": [
+    {
+     "class_weight": [
+      0.8373,
+      0.918,
+      0.866,
+      1.0345,
+      1.0166,
+      0.9969,
+      0.9754,
+      1.0489,
+      0.8786,
+      1.0023,
+      0.9539,
+      0.9843,
+      1.1116,
+      0.9037,
+      1.0865,
+      1.0955,
+      1.0865,
+      1.1529,
+      1.0507
+     ],
+     "loss_weight": 1.0,
+     "min_kept": 131072,
+     "thres": 0.9,
+     "type": "OhemCrossEntropy"
+    },
+    {
+     "class_weight": [
+      0.8373,
+      0.918,
+      0.866,
+      1.0345,
+      1.0166,
+      0.9969,
+      0.9754,
+      1.0489,
+      0.8786,
+      1.0023,
+      0.9539,
+      0.9843,
+      1.1116,
+      0.9037,
+      1.0865,
+      1.0955,
+      1.0865,
+      1.1529,
+      1.0507
+     ],
+     "loss_weight": 0.4,
+     "min_kept": 131072,
+     "thres": 0.9,
+     "type": "OhemCrossEntropy"
+    }
+   ],
+   "norm_cfg": {
+    "requires_grad": true,
+    "type": "SyncBN"
+   },
+   "num_classes": 19,
+   "type": "DDRHead"
+  },
+  "test_cfg": {
+   "mode": "whole"
+  },
+  "train_cfg": {},
+  "type": "EncoderDecoder"
+ },
+ "ddrnet23_slim": {
+  "backbone": {
+   "align_corners": false,
+   "channels": 32,
+   "in_channels": 3,
+   "init_cfg": {
+    "checkpoint": "pretrained/ddrnet23s_in1k_mmseg.pth",
+    "type": "Pretrained"
+   },
+   "norm_cfg": {
+    "requires_grad": true,
+    "type": "SyncBN"
+   },
+   "ppm_channels": 128,
+   "type": "DDRNet"
+  },
+  "data_preprocessor": {
+   "bgr_to_rgb": true,
+   "mean": [
+    123.675,
+    116.28,
+    103.53
+   ],
+   "pad_val": 0,
+   "seg_pad_val": 255,
+   "size": [
+    1024,
+    1024
+   ],
+   "std": [
+    58.395,
+    57.12,
+    57.375
+   ],
+   "type": "SegDataPreProcessor"
+  },
+  "decode_head": {
+   "align_corners": false,
+   "channels": 64,
+   "dropout_ratio": 0.0,
+   "in_channels": 128,
+   "loss_decode": [
+    {
+     "class_weight": [
+      0.8373,
+      0.918,
+      0.866,
+      1.0345,
+      1.0166,
+      0.9969,
+      0.9754,
+      1.0489,
+      0.8786,
+      1.0023,
+      0.9539,
+      0.9843,
+      1.1116,
+      0.9037,
+      1.0865,
+      1.0955,
+      1.0865,
+      1.1529,
+      1.0507
+     ],
+     "loss_weight": 1.0,
+     "min_kept": 131072,
+     "thres": 0.9,
+     "type": "OhemCrossEntropy"
+    },
+    {
+     "class_weight": [
+      0.8373,
+      0.918,
+      0.866,
+      1.0345,
+      1.0166,
+      0.9969,
+      0.9754,
+      1.0489,
+      0.8786,
+      1.0023,
+      0.9539,
+      0.9843,
+      1.1116,
+      0.9037,
+      1.0865,
+      1.0955,
+      1.0865,
+      1.1529,
+      1.0507
+     ],
+     "loss_weight": 0.4,
+     "min_kept": 131072,
+     "thres": 0.9,
+     "type": "OhemCrossEntropy"
+    }
+   ],
+   "norm_cfg": {
+    "requires_grad": true,
+    "type": "SyncBN"
+   },
+   "num_classes": 19,
+   "type": "DDRHead"
+  },
+  "test_cfg": {
+   "mode": "whole"
+  },
+  "train_cfg": {},
+  "type": "EncoderDecoder"
+ },
+ "gcnet_m": {
+  "backbone": {
+   "act_cfg": {
+    "inplace": true,
+    "type": "ReLU"
+   },
+   "align_corners": false,
+   "channels": 64,
+   "deploy": false,
+   "in_channels": 3,
+   "norm_cfg": {
+    "requires_grad": true,
+    "type": "BN"
+   },
+   "num_blocks_per_stage": [
+    4,
+    4,
+    [
+     5,
+     4
+    ],
+    [
+     5,
+     4
+    ],
+    [
+     2,
+     2
+    ]
+   ],
+   "ppm_channels": 128,
+   "type": "GCNet"
+  },
+  "data_preprocessor": {
+   "bgr_to_rgb": true,
+   "mean": [
+    123.675,
+    116.28,
+    103.53
+   ],
+   "pad_val": 0,
+   "seg_pad_val": 255,
+   "size": [
+    1024,
+    1024
+   ],
+   "std": [
+    58.395,
+    57.12,
+    57.375
+   ],
+   "type": "SegDataPreProcessor"
+  },
+  "decode_head": {
+   "act_cfg": {
+    "inplace": true,
+    "type": "ReLU"
+   },
+   "align_corners": false,
+   "channels": 128,
+   "dropout_ratio": 0.0,
+   "in_channels": 256,
+   "loss_decode": [
+    {
+     "class_weight": [
+      0.8373,
+      0.918,
+      0.866,
+      1.0345,
+      1.0166,
+      0.9969,
+      0.9754,
+      1.0489,
+      0.8786,
+      1.0023,
+      0.9539,
+      0.9843,
+      1.1116,
+      0.9037,
+      1.0865,
+      1.0955,
+      1.0865,
+      1.1529,
+      1.0507
+     ],
+     "loss_weight": 0.4,
+     "min_kept": 131072,
+     "thres": 0.9,
+     "type": "OhemCrossEntropy"
+    },
+    {
+     "class_weight": [
+      0.8373,
+      0.918,
+      0.866,
+      1.0345,
+      1.0166,
+      0.9969,
+      0.9754,
+      1.0489,
+      0.8786,
+      1.0023,
+      0.9539,
+      0.9843,
+      1.1116,
+      0.9037,
+      1.0865,
+      1.0955,
+      1.0865,
+      1.1529,
+      1.0507
+     ],
+     "loss_weight": 1.0,
+     "min_kept": 131072,
+     "thres": 0.9,
+     "type": "OhemCrossEntropy"
+    }
+   ],
+   "norm_cfg": {
+    "requires_grad": true,
+    "type": "BN"
+   },
+   "num_classes": 19,
+   "type": "GCNetHead"
+  },
+  "test_cfg": {
+   "mode": "whole"
+  },
+  "train_cfg": {},
+  "type": "EncoderDecoder"
+ },
+ "gcnet_s": {
+  "backbone": {
+   "act_cfg": {
+    "inplace": true,
+    "type": "ReLU"
+   },
+   "align_corners": false,
+   "channels": 32,
+   "deploy": false,
+   "in_channels": 3,
+   "norm_cfg": {
+    "requires_grad": true,
+    "type": "BN"
+   },
+   "num_blocks_per_stage": [
+    4,
+    4,
+    [
+     5,
+     4
+    ],
+    [
+     5,
+     4
+    ],
+    [
+     2,
+     2
+    ]
+   ],
+   "ppm_channels": 128,
+   "type": "GCNet"
+  },
+  "data_preprocessor": {
+   "bgr_to_rgb": true,
+   "mean": [
+    123.675,
+    116.28,
+    103.53
+   ],
+   "pad_val": 0,
+   "seg_pad_val": 255,
+   "size": [
+    1024,
+    1024
+   ],
+   "std": [
+    58.395,
+    57.12,
+    57.375
+   ],
+   "type": "SegDataPreProcessor"
+  },
+  "decode_head": {
+   "act_cfg": {
+    "inplace": true,
+    "type": "ReLU"
+   },
+   "align_corners": false,
+   "channels": 64,
+   "dropout_ratio": 0.0,
+   "in_channels": 128,
+   "loss_decode": [
+    {
+     "class_weight": [
+      0.8373,
+      0.918,
+      0.866,
+      1.0345,
+      1.0166,
+      0.9969,
+      0.9754,
+      1.0489,
+      0.8786,
+      1.0023,
+      0.9539,
+      0.9843,
+      1.1116,
+      0.9037,
+      1.0865,
+      1.0955,
+      1.0865,
+      1.1529,
+      1.0507
+     ],
+     "loss_weight": 0.4,
+     "min_kept": 131072,
+     "thres": 0.9,
+     "type": "OhemCrossEntropy"
+    },
+    {
+     "class_weight": [
+      0.8373,
+      0.918,
+      0.866,
+      1.0345,
+      1.0166,
+      0.9969,
+      0.9754,
+      1.0489,
+      0.8786,
+      1.0023,
+      0.9539,
+      0.9843,
+      1.1116,
+      0.9037,
+      1.0865,
+      1.0955,
+      1.0865,
+      1.1529,
+      1.0507
+     ],
+     "loss_weight": 1.0,
+     "min_kept": 131072,
+     "thres": 0.9,
+     "type": "OhemCrossEntropy"
+    }
+   ],
+   "norm_cfg": {
+    "requires_grad": true,
+    "type": "BN"
+   },
+   "num_classes": 19,
+   "type": "GCNetHead"
+  },
+  "test_cfg": {
+   "mode": "whole"
+  },
+  "train_cfg": {},
+  "type": "EncoderDecoder"
+ },
+ "rdrnet_s_simple": {
+  "backbone": {
+   "align_corners": false,
+   "channels": 32,
+   "in_channels": 3,
+   "norm_cfg": {
+    "eps": 0.001,
+    "momentum": 0.03,
+    "requires_grad": true,
+    "type": "BN"
+   },
+   "num_blocks_per_stage": [
+    4,
+    3,
+    [
+     5,
+     4
+    ],
+    [
+     5,
+     4
+    ],
+    [
+     1,
+     1
+    ]
+   ],
+   "ppm_channels": 128,
+   "type": "RDRNet"
+  },
+  "data_preprocessor": {
+   "bgr_to_rgb": true,
+   "mean": [
+    123.675,
+    116.28,
+    103.53
+   ],
+   "pad_val": 0,
+   "seg_pad_val": 255,
+   "size": [
+    1024,
+    1024
+   ],
+   "std": [
+    58.395,
+    57.12,
+    57.375
+   ],
+   "type": "SegDataPreProcessor"
+  },
+  "decode_head": {
+   "align_corners": false,
+   "channels": 64,
+   "dropout_ratio": 0.0,
+   "in_channels": 128,
+   "loss_decode": [
+    {
+     "class_weight": [
+      0.8373,
+      0.918,
+      0.866,
+      1.0345,
+      1.0166,
+      0.9969,
+      0.9754,
+      1.0489,
+      0.8786,
+      1.0023,
+      0.9539,
+      0.9843,
+      1.1116,
+      0.9037,
+      1.0865,
+      1.0955,
+      1.0865,
+      1.1529,
+      1.0507
+     ],
+     "loss_weight": 1.0,
+     "min_kept": 131072,
+     "thres": 0.9,
+     "type": "OhemCrossEntropy"
+    },
+    {
+     "class_weight": [
+      0.8373,
+      0.918,
+      0.866,
+      1.0345,
+      1.0166,
+      0.9969,
+      0.9754,
+      1.0489,
+      0.8786,
+      1.0023,
+      0.9539,
+      0.9843,
+      1.1116,
+      0.9037,
+      1.0865,
+      1.0955,
+      1.0865,
+      1.1529,
+      1.0507
+     ],
+     "loss_weight": 0.4,
+     "min_kept": 131072,
+     "thres": 0.9,
+     "type": "OhemCrossEntropy"
+    }
+   ],
+   "norm_cfg": {
+    "requires_grad": true,
+    "type": "BN"
+   },
+   "num_classes": 19,
+   "type": "DDRHead"
+  },
+  "test_cfg": {
+   "mode": "whole"
+  },
+  "train_cfg": {},
+  "type": "EncoderDecoder"
+ },
+ "sctnet_b_seg50": {
+  "backbone": {
+   "base_channels": 64,
+   "spp_channels": 128,
+   "type": "SCTNet"
+  },
+  "data_preprocessor": {
+   "bgr_to_rgb": true,
+   "mean": [
+    123.675,
+    116.28,
+    103.53
+   ],
+   "std": [
+    58.395,
+    57.12,
+    57.375
+   ]
+  },
+  "decode_head": {
+   "align_corners": false,
+   "channels": 256,
+   "dropout_ratio": 0.0,
+   "in_channels": 256,
+   "in_index": 0,
+   "num_classes": 19,
+   "type": "SCTHead"
+  },
+  "type": "EncoderDecoder"
+ },
+ "sctnet_s_seg50": {
+  "backbone": {
+   "base_channels": 32,
+   "spp_channels": 64,
+   "type": "SCTNet"
+  },
+  "data_preprocessor": {
+   "bgr_to_rgb": true,
+   "mean": [
+    123.675,
+    116.28,
+    103.53
+   ],
+   "std": [
+    58.395,
+    57.12,
+    57.375
+   ]
+  },
+  "decode_head": {
+   "align_corners": false,
+   "channels": 128,
+   "dropout_ratio": 0.0,
+   "in_channels": 128,
+   "in_index": 0,
+   "num_classes": 19,
+   "type": "SCTHead"
+  },
+  "type": "EncoderDecoder"
+ }
+}

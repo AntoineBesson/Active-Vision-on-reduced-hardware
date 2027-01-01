@@ -1,0 +1,957 @@
+{
+ "session": "env-s1",
+ "part": "yolo26n_sem",
+ "started": "2026-12-21T18:14:18",
+ "finished": "2026-12-21T18:46:52",
+ "quick": false,
+ "protocol": {
+  "rounds": 5,
+  "iters": 40,
+  "warmup": 20,
+  "round_warmup": 5
+ },
+ "frame": [
+  1024,
+  2048
+ ],
+ "environment": {
+  "torch": "2.14.1+cu130",
+  "cuda": "13.0",
+  "cudnn": 92400,
+  "cuda_available": true,
+  "gpu": "Tesla T4",
+  "sm_count": 40,
+  "total_memory_mib": 14912.6875,
+  "capability": "7.5",
+  "driver": "580.82.07",
+  "max_sm_clock_mhz": 1590.0,
+  "power_limit_w": 70.0,
+  "tensorrt": "10.13.3.9"
+ },
+ "cases": {
+  "anchor/torch/pidnet_s@0.75#0": {
+   "model": "pidnet_s",
+   "size": 0.75,
+   "input_hw": [
+    768,
+    1536
+   ],
+   "params_m": 7.617587,
+   "bn_left": 9,
+   "fold_error": 2.0037259673699737e-05,
+   "level": "graph",
+   "backend": "torch",
+   "subchunk": 0,
+   "anchor": true,
+   "timing": {
+    "cuda_event": {
+     "median_ms": 10.420591831207275,
+     "p95_ms": 10.628628349304199,
+     "mean_ms": 10.438208785057068,
+     "min_ms": 10.236895561218262,
+     "max_ms": 10.684415817260742,
+     "iters": 200
+    },
+    "host": {
+     "median_ms": 10.462563999681151,
+     "p95_ms": 10.680751600648364,
+     "mean_ms": 10.483199549962592,
+     "min_ms": 10.272068000631407,
+     "max_ms": 11.04274800127314,
+     "iters": 200
+    },
+    "round_medians_ms": [
+     10.41092824935913,
+     10.359248161315918,
+     10.422352313995361,
+     10.423488140106201,
+     10.499392032623291
+    ],
+    "telemetry": {
+     "backend": "nvml",
+     "samples": 74,
+     "sm_clock_mhz": {
+      "min": 1230.0,
+      "median": 1305.0,
+      "max": 1335.0
+     },
+     "temperature_c": {
+      "min": 43.0,
+      "median": 47.0,
+      "max": 49.0
+     },
+     "power_w": {
+      "min": 66.497,
+      "median": 69.6645,
+      "max": 70.716
+     },
+     "throttle_reasons": [
+      "sw_power_cap"
+     ]
+    }
+   },
+   "median_ms": 10.420591831207275,
+   "p95_ms": 10.628628349304199
+  },
+  "anchor/torch/pidnet_s@1#0": {
+   "model": "pidnet_s",
+   "size": 1.0,
+   "input_hw": [
+    1024,
+    2048
+   ],
+   "params_m": 7.617587,
+   "bn_left": 9,
+   "fold_error": 2.4666778699611314e-05,
+   "level": "graph",
+   "backend": "torch",
+   "subchunk": 0,
+   "anchor": true,
+   "timing": {
+    "cuda_event": {
+     "median_ms": 16.871487617492676,
+     "p95_ms": 17.056051349639894,
+     "mean_ms": 16.846865749359132,
+     "min_ms": 16.496639251708984,
+     "max_ms": 17.11871910095215,
+     "iters": 200
+    },
+    "host": {
+     "median_ms": 16.919785000027332,
+     "p95_ms": 17.223660099443805,
+     "mean_ms": 17.0031778750581,
+     "min_ms": 16.541566999876522,
+     "max_ms": 26.23997299997427,
+     "iters": 200
+    },
+    "round_medians_ms": [
+     16.722224235534668,
+     16.86092758178711,
+     16.869471549987793,
+     16.896080017089844,
+     16.90009593963623
+    ],
+    "telemetry": {
+     "backend": "nvml",
+     "samples": 117,
+     "sm_clock_mhz": {
+      "min": 1230.0,
+      "median": 1275.0,
+      "max": 1380.0
+     },
+     "temperature_c": {
+      "min": 44.0,
+      "median": 47.0,
+      "max": 49.0
+     },
+     "power_w": {
+      "min": 60.955,
+      "median": 69.202,
+      "max": 72.634
+     },
+     "throttle_reasons": [
+      "sw_power_cap"
+     ]
+    }
+   },
+   "median_ms": 16.871487617492676,
+   "p95_ms": 17.056051349639894
+  },
+  "torch/yolo26n_sem@0.25": {
+   "model": "yolo26n_sem",
+   "size": 0.25,
+   "input_hw": [
+    256,
+    512
+   ],
+   "params_m": 1.627822,
+   "bn_left": 0,
+   "fold_error": 1.4436767514780513e-06,
+   "level": "graph",
+   "backend": "torch",
+   "subchunk": 0,
+   "anchor": false,
+   "timing": {
+    "cuda_event": {
+     "median_ms": 2.3690719604492188,
+     "p95_ms": 2.633380687236786,
+     "mean_ms": 2.4105999982357025,
+     "min_ms": 2.2927680015563965,
+     "max_ms": 3.3566720485687256,
+     "iters": 200
+    },
+    "host": {
+     "median_ms": 2.4208639997596038,
+     "p95_ms": 3.088873850629165,
+     "mean_ms": 2.5785196750166506,
+     "min_ms": 2.323194001291995,
+     "max_ms": 10.044357999504427,
+     "iters": 200
+    },
+    "round_medians_ms": [
+     2.392512083053589,
+     2.383296012878418,
+     2.3799840211868286,
+     2.3043839931488037,
+     2.3926079273223877
+    ],
+    "telemetry": {
+     "backend": "nvml",
+     "samples": 17,
+     "sm_clock_mhz": {
+      "min": 1275.0,
+      "median": 1425.0,
+      "max": 1545.0
+     },
+     "temperature_c": {
+      "min": 44.0,
+      "median": 47.0,
+      "max": 49.0
+     },
+     "power_w": {
+      "min": 58.531,
+      "median": 66.579,
+      "max": 69.692
+     },
+     "throttle_reasons": [
+      "sw_power_cap"
+     ]
+    }
+   },
+   "median_ms": 2.3690719604492188,
+   "p95_ms": 2.633380687236786
+  },
+  "torch/yolo26n_sem@0.375": {
+   "model": "yolo26n_sem",
+   "size": 0.375,
+   "input_hw": [
+    384,
+    768
+   ],
+   "params_m": 1.627822,
+   "bn_left": 0,
+   "fold_error": 1.5511809579038527e-06,
+   "level": "graph",
+   "backend": "torch",
+   "subchunk": 0,
+   "anchor": false,
+   "timing": {
+    "cuda_event": {
+     "median_ms": 2.860864043235779,
+     "p95_ms": 2.8870303511619566,
+     "mean_ms": 2.8453793597221373,
+     "min_ms": 2.756256103515625,
+     "max_ms": 2.920959949493408,
+     "iters": 200
+    },
+    "host": {
+     "median_ms": 2.896441998927912,
+     "p95_ms": 3.9774135510015185,
+     "mean_ms": 3.0972958500478853,
+     "min_ms": 2.7881120004167315,
+     "max_ms": 13.407766000455013,
+     "iters": 200
+    },
+    "round_medians_ms": [
+     2.8611040115356445,
+     2.875391960144043,
+     2.8775041103363037,
+     2.817888021469116,
+     2.8028159141540527
+    ],
+    "telemetry": {
+     "backend": "nvml",
+     "samples": 22,
+     "sm_clock_mhz": {
+      "min": 1440.0,
+      "median": 1477.5,
+      "max": 1545.0
+     },
+     "temperature_c": {
+      "min": 44.0,
+      "median": 47.0,
+      "max": 50.0
+     },
+     "power_w": {
+      "min": 59.086,
+      "median": 68.738,
+      "max": 72.536
+     },
+     "throttle_reasons": [
+      "sw_power_cap"
+     ]
+    }
+   },
+   "median_ms": 2.860864043235779,
+   "p95_ms": 2.8870303511619566
+  },
+  "torch/yolo26n_sem@0.5": {
+   "model": "yolo26n_sem",
+   "size": 0.5,
+   "input_hw": [
+    512,
+    1024
+   ],
+   "params_m": 1.627822,
+   "bn_left": 0,
+   "fold_error": 1.6329641994161648e-06,
+   "level": "graph",
+   "backend": "torch",
+   "subchunk": 0,
+   "anchor": false,
+   "timing": {
+    "cuda_event": {
+     "median_ms": 3.394352078437805,
+     "p95_ms": 3.432447910308838,
+     "mean_ms": 3.39120671749115,
+     "min_ms": 3.288831949234009,
+     "max_ms": 4.883039951324463,
+     "iters": 200
+    },
+    "host": {
+     "median_ms": 3.4287629987375112,
+     "p95_ms": 4.931107250831697,
+     "mean_ms": 3.6107338450165116,
+     "min_ms": 3.3244129990634974,
+     "max_ms": 13.941969998995773,
+     "iters": 200
+    },
+    "round_medians_ms": [
+     3.403040051460266,
+     3.405392050743103,
+     3.410207986831665,
+     3.362112045288086,
+     3.358304023742676
+    ],
+    "telemetry": {
+     "backend": "nvml",
+     "samples": 26,
+     "sm_clock_mhz": {
+      "min": 1365.0,
+      "median": 1380.0,
+      "max": 1515.0
+     },
+     "temperature_c": {
+      "min": 45.0,
+      "median": 47.0,
+      "max": 50.0
+     },
+     "power_w": {
+      "min": 60.193,
+      "median": 68.73249999999999,
+      "max": 73.275
+     },
+     "throttle_reasons": [
+      "sw_power_cap"
+     ]
+    }
+   },
+   "median_ms": 3.394352078437805,
+   "p95_ms": 3.432447910308838
+  },
+  "torch/yolo26n_sem@0.75": {
+   "model": "yolo26n_sem",
+   "size": 0.75,
+   "input_hw": [
+    768,
+    1536
+   ],
+   "params_m": 1.627822,
+   "bn_left": 0,
+   "fold_error": 1.9120175238640513e-06,
+   "level": "graph",
+   "backend": "torch",
+   "subchunk": 0,
+   "anchor": false,
+   "timing": {
+    "cuda_event": {
+     "median_ms": 5.847120046615601,
+     "p95_ms": 5.969198369979859,
+     "mean_ms": 5.8578265762329105,
+     "min_ms": 5.648384094238281,
+     "max_ms": 6.094560146331787,
+     "iters": 200
+    },
+    "host": {
+     "median_ms": 5.897304999962216,
+     "p95_ms": 7.437314300022989,
+     "mean_ms": 6.071550369997567,
+     "min_ms": 5.684902000211878,
+     "max_ms": 10.06226100071217,
+     "iters": 200
+    },
+    "round_medians_ms": [
+     5.842751979827881,
+     5.845103979110718,
+     5.897088050842285,
+     5.8479039669036865,
+     5.84665584564209
+    ],
+    "telemetry": {
+     "backend": "nvml",
+     "samples": 43,
+     "sm_clock_mhz": {
+      "min": 1245.0,
+      "median": 1305.0,
+      "max": 1425.0
+     },
+     "temperature_c": {
+      "min": 45.0,
+      "median": 47.0,
+      "max": 50.0
+     },
+     "power_w": {
+      "min": 64.869,
+      "median": 69.735,
+      "max": 73.229
+     },
+     "throttle_reasons": [
+      "sw_power_cap"
+     ]
+    }
+   },
+   "median_ms": 5.847120046615601,
+   "p95_ms": 5.969198369979859
+  },
+  "torch/yolo26n_sem@1": {
+   "model": "yolo26n_sem",
+   "size": 1.0,
+   "input_hw": [
+    1024,
+    2048
+   ],
+   "params_m": 1.627822,
+   "bn_left": 0,
+   "fold_error": 1.5680337810408673e-06,
+   "level": "graph",
+   "backend": "torch",
+   "subchunk": 0,
+   "anchor": false,
+   "timing": {
+    "cuda_event": {
+     "median_ms": 8.05788803100586,
+     "p95_ms": 8.195458889007568,
+     "mean_ms": 8.066693477630615,
+     "min_ms": 7.671807765960693,
+     "max_ms": 8.232959747314453,
+     "iters": 200
+    },
+    "host": {
+     "median_ms": 8.139847999700578,
+     "p95_ms": 9.385606501291477,
+     "mean_ms": 8.325022850058303,
+     "min_ms": 7.723845999862533,
+     "max_ms": 19.94013599869504,
+     "iters": 200
+    },
+    "round_medians_ms": [
+     8.04472017288208,
+     8.04964828491211,
+     8.12441635131836,
+     8.053375720977783,
+     8.029759883880615
+    ],
+    "telemetry": {
+     "backend": "nvml",
+     "samples": 56,
+     "sm_clock_mhz": {
+      "min": 1215.0,
+      "median": 1245.0,
+      "max": 1365.0
+     },
+     "temperature_c": {
+      "min": 45.0,
+      "median": 48.0,
+      "max": 50.0
+     },
+     "power_w": {
+      "min": 55.382,
+      "median": 68.614,
+      "max": 75.482
+     },
+     "throttle_reasons": [
+      "sw_power_cap"
+     ]
+    }
+   },
+   "median_ms": 8.05788803100586,
+   "p95_ms": 8.195458889007568
+  },
+  "anchor/trt/pidnet_s@0.75#0": {
+   "model": "pidnet_s",
+   "size": 0.75,
+   "input_hw": [
+    768,
+    1536
+   ],
+   "params_m": 7.617587,
+   "bn_left": 9,
+   "fold_error": 2.0037259673699737e-05,
+   "engine_cached": false,
+   "engine_key": "aac7a9407e4ea0cf0976",
+   "build_s": 431.3,
+   "label_agreement": 0.99,
+   "level": "trt_fp16",
+   "backend": "trt",
+   "subchunk": 0,
+   "anchor": true,
+   "timing": {
+    "cuda_event": {
+     "median_ms": 6.798799991607666,
+     "p95_ms": 6.962132596969605,
+     "mean_ms": 6.836261751651764,
+     "min_ms": 6.404928207397461,
+     "max_ms": 8.125663757324219,
+     "iters": 200
+    },
+    "host": {
+     "median_ms": 6.939419499758515,
+     "p95_ms": 8.029629400607517,
+     "mean_ms": 7.069279090028431,
+     "min_ms": 6.451866000134032,
+     "max_ms": 14.664283000456635,
+     "iters": 200
+    },
+    "round_medians_ms": [
+     6.81496000289917,
+     6.780944108963013,
+     6.710367918014526,
+     6.922079801559448,
+     6.922688007354736
+    ],
+    "telemetry": {
+     "backend": "nvml",
+     "samples": 49,
+     "sm_clock_mhz": {
+      "min": 930.0,
+      "median": 990.0,
+      "max": 1035.0
+     },
+     "temperature_c": {
+      "min": 76.0,
+      "median": 76.0,
+      "max": 77.0
+     },
+     "power_w": {
+      "min": 59.935,
+      "median": 65.418,
+      "max": 68.754
+     },
+     "throttle_reasons": [
+      "sw_power_cap"
+     ]
+    }
+   },
+   "median_ms": 6.798799991607666,
+   "p95_ms": 6.962132596969605
+  },
+  "anchor/trt/pidnet_s@1#0": {
+   "model": "pidnet_s",
+   "size": 1.0,
+   "input_hw": [
+    1024,
+    2048
+   ],
+   "params_m": 7.617587,
+   "bn_left": 9,
+   "fold_error": 2.0037259673699737e-05,
+   "engine_cached": false,
+   "engine_key": "b5931ce042c631ed3e8c",
+   "build_s": 354.1,
+   "label_agreement": 0.9902,
+   "level": "trt_fp16",
+   "backend": "trt",
+   "subchunk": 0,
+   "anchor": true,
+   "timing": {
+    "cuda_event": {
+     "median_ms": 9.623504161834717,
+     "p95_ms": 9.85725908279419,
+     "mean_ms": 9.666533794403076,
+     "min_ms": 9.1179838180542,
+     "max_ms": 13.837632179260254,
+     "iters": 200
+    },
+    "host": {
+     "median_ms": 9.699018999526743,
+     "p95_ms": 11.637402698943331,
+     "mean_ms": 9.926017129946558,
+     "min_ms": 9.167538000838249,
+     "max_ms": 14.758050001546508,
+     "iters": 200
+    },
+    "round_medians_ms": [
+     9.585359573364258,
+     9.625168323516846,
+     9.615615844726562,
+     9.622992038726807,
+     9.787440299987793
+    ],
+    "telemetry": {
+     "backend": "nvml",
+     "samples": 63,
+     "sm_clock_mhz": {
+      "min": 915.0,
+      "median": 945.0,
+      "max": 1035.0
+     },
+     "temperature_c": {
+      "min": 76.0,
+      "median": 76.0,
+      "max": 77.0
+     },
+     "power_w": {
+      "min": 59.837,
+      "median": 66.186,
+      "max": 69.146
+     },
+     "throttle_reasons": [
+      "sw_power_cap"
+     ]
+    }
+   },
+   "median_ms": 9.623504161834717,
+   "p95_ms": 9.85725908279419
+  },
+  "trt/yolo26n_sem@0.25": {
+   "model": "yolo26n_sem",
+   "size": 0.25,
+   "input_hw": [
+    256,
+    512
+   ],
+   "params_m": 1.627822,
+   "bn_left": 0,
+   "fold_error": 1.4594213553209556e-06,
+   "engine_cached": false,
+   "engine_key": "05c4a49320fd98bf5800",
+   "build_s": 297.1,
+   "label_agreement": 1.0,
+   "level": "trt_fp16",
+   "backend": "trt",
+   "subchunk": 0,
+   "anchor": false,
+   "timing": {
+    "cuda_event": {
+     "median_ms": 2.692847967147827,
+     "p95_ms": 3.252297616004944,
+     "mean_ms": 2.8366879951953887,
+     "min_ms": 2.437472105026245,
+     "max_ms": 7.13651180267334,
+     "iters": 200
+    },
+    "host": {
+     "median_ms": 2.7371004998713033,
+     "p95_ms": 5.0222325487993595,
+     "mean_ms": 3.081100819972562,
+     "min_ms": 2.469123000992113,
+     "max_ms": 13.78217799901904,
+     "iters": 200
+    },
+    "round_medians_ms": [
+     2.6007519960403442,
+     2.8228639364242554,
+     2.6077280044555664,
+     2.732143998146057,
+     2.6930079460144043
+    ],
+    "telemetry": {
+     "backend": "nvml",
+     "samples": 20,
+     "sm_clock_mhz": {
+      "min": 915.0,
+      "median": 1155.0,
+      "max": 1365.0
+     },
+     "temperature_c": {
+      "min": 76.0,
+      "median": 76.0,
+      "max": 77.0
+     },
+     "power_w": {
+      "min": 57.414,
+      "median": 60.881,
+      "max": 68.558
+     },
+     "throttle_reasons": [
+      "sw_power_cap"
+     ]
+    }
+   },
+   "median_ms": 2.692847967147827,
+   "p95_ms": 3.252297616004944
+  },
+  "trt/yolo26n_sem@0.375": {
+   "model": "yolo26n_sem",
+   "size": 0.375,
+   "input_hw": [
+    384,
+    768
+   ],
+   "params_m": 1.627822,
+   "bn_left": 0,
+   "fold_error": 1.4594213553209556e-06,
+   "engine_cached": false,
+   "engine_key": "f80ea5d5495a96a8a917",
+   "build_s": 208.1,
+   "label_agreement": 1.0,
+   "level": "trt_fp16",
+   "backend": "trt",
+   "subchunk": 0,
+   "anchor": false,
+   "timing": {
+    "cuda_event": {
+     "median_ms": 2.9783360958099365,
+     "p95_ms": 3.3797919154167135,
+     "mean_ms": 3.077888160943985,
+     "min_ms": 2.709376096725464,
+     "max_ms": 8.25814437866211,
+     "iters": 200
+    },
+    "host": {
+     "median_ms": 3.050020000046061,
+     "p95_ms": 4.975257199384936,
+     "mean_ms": 3.3005342849992303,
+     "min_ms": 2.7455519993964117,
+     "max_ms": 8.639523999590892,
+     "iters": 200
+    },
+    "round_medians_ms": [
+     2.8130719661712646,
+     2.982208013534546,
+     2.8669919967651367,
+     3.0517600774765015,
+     3.0466400384902954
+    ],
+    "telemetry": {
+     "backend": "nvml",
+     "samples": 21,
+     "sm_clock_mhz": {
+      "min": 1125.0,
+      "median": 1185.0,
+      "max": 1335.0
+     },
+     "temperature_c": {
+      "min": 76.0,
+      "median": 77.0,
+      "max": 77.0
+     },
+     "power_w": {
+      "min": 62.944,
+      "median": 67.184,
+      "max": 71.217
+     },
+     "throttle_reasons": [
+      "sw_power_cap"
+     ]
+    }
+   },
+   "median_ms": 2.9783360958099365,
+   "p95_ms": 3.3797919154167135
+  },
+  "trt/yolo26n_sem@0.5": {
+   "model": "yolo26n_sem",
+   "size": 0.5,
+   "input_hw": [
+    512,
+    1024
+   ],
+   "params_m": 1.627822,
+   "bn_left": 0,
+   "fold_error": 1.4594213553209556e-06,
+   "engine_cached": false,
+   "engine_key": "495d9ea0d15fa265673a",
+   "build_s": 207.8,
+   "label_agreement": 1.0,
+   "level": "trt_fp16",
+   "backend": "trt",
+   "subchunk": 0,
+   "anchor": false,
+   "timing": {
+    "cuda_event": {
+     "median_ms": 3.4697600603103638,
+     "p95_ms": 3.527788734436035,
+     "mean_ms": 3.4654560005664825,
+     "min_ms": 3.1591999530792236,
+     "max_ms": 4.749855995178223,
+     "iters": 200
+    },
+    "host": {
+     "median_ms": 3.5175704997527646,
+     "p95_ms": 3.6991137497352566,
+     "mean_ms": 3.579419274965403,
+     "min_ms": 3.2079949996841606,
+     "max_ms": 9.734465998917585,
+     "iters": 200
+    },
+    "round_medians_ms": [
+     3.3555359840393066,
+     3.472383975982666,
+     3.4050400257110596,
+     3.516975998878479,
+     3.5185279846191406
+    ],
+    "telemetry": {
+     "backend": "nvml",
+     "samples": 23,
+     "sm_clock_mhz": {
+      "min": 1125.0,
+      "median": 1140.0,
+      "max": 1290.0
+     },
+     "temperature_c": {
+      "min": 76.0,
+      "median": 77.0,
+      "max": 77.0
+     },
+     "power_w": {
+      "min": 60.132,
+      "median": 66.694,
+      "max": 68.95
+     },
+     "throttle_reasons": [
+      "sw_power_cap"
+     ]
+    }
+   },
+   "median_ms": 3.4697600603103638,
+   "p95_ms": 3.527788734436035
+  },
+  "trt/yolo26n_sem@0.75": {
+   "model": "yolo26n_sem",
+   "size": 0.75,
+   "input_hw": [
+    768,
+    1536
+   ],
+   "params_m": 1.627822,
+   "bn_left": 0,
+   "fold_error": 1.4594213553209556e-06,
+   "engine_cached": false,
+   "engine_key": "297b45fb835edbe9c424",
+   "build_s": 214.5,
+   "label_agreement": 1.0,
+   "level": "trt_fp16",
+   "backend": "trt",
+   "subchunk": 0,
+   "anchor": false,
+   "timing": {
+    "cuda_event": {
+     "median_ms": 5.149184226989746,
+     "p95_ms": 5.24153459072113,
+     "mean_ms": 5.114505779743195,
+     "min_ms": 4.786655902862549,
+     "max_ms": 7.903168201446533,
+     "iters": 200
+    },
+    "host": {
+     "median_ms": 5.182473999411741,
+     "p95_ms": 6.212833401332314,
+     "mean_ms": 5.3141991249867715,
+     "min_ms": 4.84069400044973,
+     "max_ms": 14.380286000232445,
+     "iters": 200
+    },
+    "round_medians_ms": [
+     5.103327989578247,
+     5.150975942611694,
+     4.901616096496582,
+     5.150720119476318,
+     5.155775785446167
+    ],
+    "telemetry": {
+     "backend": "nvml",
+     "samples": 32,
+     "sm_clock_mhz": {
+      "min": 1005.0,
+      "median": 1035.0,
+      "max": 1185.0
+     },
+     "temperature_c": {
+      "min": 76.0,
+      "median": 77.0,
+      "max": 77.0
+     },
+     "power_w": {
+      "min": 60.132,
+      "median": 65.712,
+      "max": 71.119
+     },
+     "throttle_reasons": [
+      "sw_power_cap"
+     ]
+    }
+   },
+   "median_ms": 5.149184226989746,
+   "p95_ms": 5.24153459072113
+  },
+  "trt/yolo26n_sem@1": {
+   "model": "yolo26n_sem",
+   "size": 1.0,
+   "input_hw": [
+    1024,
+    2048
+   ],
+   "params_m": 1.627822,
+   "bn_left": 0,
+   "fold_error": 1.4594213553209556e-06,
+   "engine_cached": false,
+   "engine_key": "57f7d5ec266bda81cb57",
+   "build_s": 189.5,
+   "label_agreement": 0.9999,
+   "level": "trt_fp16",
+   "backend": "trt",
+   "subchunk": 0,
+   "anchor": false,
+   "timing": {
+    "cuda_event": {
+     "median_ms": 6.809711933135986,
+     "p95_ms": 6.963206481933594,
+     "mean_ms": 6.797324001789093,
+     "min_ms": 6.529024124145508,
+     "max_ms": 7.35203218460083,
+     "iters": 200
+    },
+    "host": {
+     "median_ms": 6.857647000288125,
+     "p95_ms": 7.914912300566354,
+     "mean_ms": 6.99078384999666,
+     "min_ms": 6.568897999386536,
+     "max_ms": 11.668776000078651,
+     "iters": 200
+    },
+    "round_medians_ms": [
+     6.675568103790283,
+     6.707535982131958,
+     6.812592029571533,
+     6.842432022094727,
+     6.837935924530029
+    ],
+    "telemetry": {
+     "backend": "nvml",
+     "samples": 46,
+     "sm_clock_mhz": {
+      "min": 930.0,
+      "median": 960.0,
+      "max": 1050.0
+     },
+     "temperature_c": {
+      "min": 76.0,
+      "median": 77.0,
+      "max": 77.0
+     },
+     "power_w": {
+      "min": 60.255,
+      "median": 66.244,
+      "max": 68.754
+     },
+     "throttle_reasons": [
+      "sw_power_cap"
+     ]
+    }
+   },
+   "median_ms": 6.809711933135986,
+   "p95_ms": 6.963206481933594
+  }
+ }
+}

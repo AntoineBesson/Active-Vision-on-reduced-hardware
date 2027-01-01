@@ -1,0 +1,5 @@
+{
+ "_note": "Deterministic 15 train / 3 dev city split of Cityscapes fine train (plan guardrail 6). Dev cities hold Gate 1, HPO, distillation and ablation reads; official val is never read before Task 7.",
+ "train": ["aachen", "bochum", "bremen", "cologne", "darmstadt", "dusseldorf", "erfurt", "hamburg", "hanover", "jena", "krefeld", "monchengladbach", "strasbourg", "stuttgart", "ulm"],
+ "dev": ["tubingen", "weimar", "zurich"]
+}

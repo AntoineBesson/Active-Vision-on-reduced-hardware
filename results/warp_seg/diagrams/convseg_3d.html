@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ConvSegNet in 3D</title>
+<meta name="claude:search" content="An interactive 3D model of a convolutional segmentation network: a RepVGG-A1 encoder, a context block and a small top-down decoder, drawn as stacks of feature-map slabs you can orbit, zoom and click. A forward pass plays through the layers at a speed set by measured T4 latency, and you can switch input height, PyTorch or TensorRT timing, a half-size output and a variant with two extra backbone blocks. It resembles a 3D neural network architecture diagram or layer visualiser.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400;7..72,600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1217);--ink:light-dark(#10131a,#e6e9ef);--mute:light-dark(#5a6270,#9aa3b2);--line:light-dark(#d9dde4,#2a303b);--car:light-dark(#c1121f,#ff5a63);--pru:light-dark(#0b4f8a,#6fb1ee);--panel:light-dark(#f6f7f9,#161a21)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Literata,Georgia,serif;overflow-x:clip}
+h1{font-size:clamp(28px,4vw,44px);line-height:1.05;font-weight:600;margin:0 0 6px}
+.app{display:grid;grid-template-columns:minmax(0,1fr);min-height:100%}
+.stage{position:relative;overflow:hidden;height:62vh;min-height:380px;border-bottom:1px solid var(--line)}
+#view{position:absolute;inset:0}
+.lab{font:13px/1.2 Literata,Georgia,serif;color:var(--ink);background:color-mix(in srgb,var(--bg) 80%,transparent);padding:2px 6px;border-radius:4px;white-space:nowrap;pointer-events:none}
+.lab.new{color:#e8772e;font-weight:600}
+.clock{position:absolute;left:16px;bottom:14px;font-size:15px;background:color-mix(in srgb,var(--bg) 85%,transparent);padding:8px 12px;border-radius:8px;border:1px solid var(--line)}
+.clock b{font-size:26px;font-weight:600;color:var(--car)}
+.hint{position:absolute;right:16px;bottom:14px;font-size:13px;color:var(--mute);background:color-mix(in srgb,var(--bg) 85%,transparent);padding:6px 10px;border-radius:8px}
+aside{padding:20px max(16px,4vw) 28px;display:grid;gap:18px;align-content:start}
+p{margin:0}
+.sub{color:var(--mute);max-width:62ch}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.row>span{font-size:14px;color:var(--mute);width:100%}
+button{font:15px Literata,Georgia,serif;min-height:44px;padding:0 14px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+button[aria-pressed=true]{background:var(--pru);border-color:var(--pru);color:#fff}
+button.go{background:var(--car);border-color:var(--car);color:#fff;font-weight:600;min-width:150px}
+button:focus-visible,input:focus-visible{outline:3px solid var(--car);outline-offset:2px}
+label{display:flex;gap:8px;align-items:center;min-height:44px;font-size:15px;cursor:pointer}
+input[type=checkbox]{width:20px;height:20px;accent-color:var(--car)}
+input[type=range]{width:160px;accent-color:var(--car)}
+.info{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.info h2{font-size:20px;margin:0 0 4px;font-weight:600}
+.info dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 14px;margin:10px 0 0;font-size:15px}
+.info dt{color:var(--mute)}.info dd{margin:0}
+.bars{display:grid;gap:8px}
+.bar{display:grid;grid-template-columns:7.5em minmax(0,1fr) 5.5em;gap:10px;align-items:center;font-size:14px}
+.track{height:14px;background:var(--line);border-radius:7px;position:relative;overflow:visible}
+.fill{height:100%;border-radius:7px;background:var(--pru)}
+.fill.over{background:var(--car)}
+.mark{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--ink)}
+.note{font-size:13px;color:var(--mute);max-width:70ch}
+.score{font-size:15px}
+.score b{font-size:22px}
+@media(min-width:980px){.app{grid-template-columns:minmax(0,1fr) 380px;height:100%}.stage{height:auto;min-height:0;border-bottom:0;border-right:1px solid var(--line)}aside{overflow-y:auto;max-height:100vh}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="stage">
+    <div id="view" aria-label="3D view of the network"></div>
+    <div class="clock">T4 clock <b id="clk">0.00</b> ms <span id="clkOf"></span></div>
+    <div class="hint">Drag to orbit · scroll or pinch to zoom · click a slab</div>
+  </div>
+  <aside>
+    <div>
+      <h1>ConvSegNet in 3D</h1>
+      <p class="sub">Each slab is a feature map: its face is the image grid at that depth, its thickness grows with the channel count. Play a forward pass and the light moves through the layers at the pace of the measured T4 time.</p>
+    </div>
+    <div class="row">
+      <button class="go" id="play">Play forward pass</button>
+      <label>Speed <input type="range" id="spd" min="0.25" max="3" step="0.25" value="1"></label>
+    </div>
+    <div class="row" id="netRow"><span>Network</span>
+      <button id="n0" aria-pressed="true">Current (X1, X2)</button>
+      <button id="n1" aria-pressed="false">+2 blocks in stage 2</button>
+    </div>
+    <div class="row" id="hRow"><span>Input height (width is twice that)</span></div>
+    <div class="row"><span>Timing and output</span>
+      <button id="rt0" aria-pressed="true">PyTorch</button>
+      <button id="rt1" aria-pressed="false">TensorRT</button>
+      <label><input type="checkbox" id="half"> halfout (classes at 512×1024)</label>
+    </div>
+    <div class="info" id="info"></div>
+    <div class="bars" id="bars"></div>
+    <p class="score" id="score"></p>
+    <p class="note">Times: T4 profile prof-s1, measured per part at heights 640 and 896 and interpolated by pixel count elsewhere. Inside a part, time is split between blocks by their multiply-adds. TensorRT time not tied to a part (about 0.8 ms, mostly the arg-max) is counted in the output step. The two new blocks are estimates: nothing with them has been trained or timed. Slab sizes use a square-root scale so that the 1/32 maps stay visible. The street picture is a drawing, not a Cityscapes frame.</p>
+  </aside>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/renderers/CSS2DRenderer.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const HEIGHTS = [512, 640, 704, 768, 864, 896, 1024];
+const DEV = {512: 76.74, 640: 77.64, 704: 78.52, 768: 78.81, 864: 79.13, 896: 79.14, 1024: 77.07};
+// measured part times [PT640, TRT640, PT896, TRT896]; TRT "other" folded into out
+const G = {norm: [.55, .55, .91, .92], early: [3.33, 1.13, 6.57, 2.18], s2: [3.90, 2.36, 6.86, 4.04],
+  late: [.68, .32, 1.14, .59], dec: [.79, .34, 1.27, .65], out: [1.29, 1.91, 1.38, 2.09]};
+const HALF = [-.65, -1.22, -.68, -1.14];
+const st = {net: 0, h: 640, rt: 0, half: false, spd: 1};
+
+// ---------- the network as a list of parts ----------
+function parts() {
+  const L = [];
+  const add = (o) => L.push(o);
+  add({id: 'in', kind: 'plane', name: 'Frame, resized and normalised', g: 'norm', mac: 1, ch: 3, red: 1,
+    role: 'The 1024×2048 camera frame is resized to the input height and normalised with ImageNet statistics.'});
+  add({id: 'stem', name: 'Stem', g: 'early', mac: 432, ch: 64, red: 2, params: 3 * 64 * 9 + 64,
+    role: 'One RepVGG block with stride 2: 3×3 and 1×1 branches, merged into one 3×3 convolution for inference.'});
+  [[0, 2, 64, 4, 64], [1, 4, 128, 8, 64]].forEach(([s, n, c, r, cin]) => {
+    for (let i = 0; i < n; i++) add({id: `s${s}b${i}`, name: `Stage ${s}, block ${i + 1} of ${n}`, g: 'early',
+      mac: (i ? c : cin) * c * 9 / (r * r), ch: c, red: r, params: (i ? c : cin) * c * 9 + c, stage: s, first: !i,
+      role: i ? 'RepVGG block: 3×3, 1×1 and identity branches plus ReLU, merged into a single 3×3 convolution for inference.'
+              : 'First block of the stage: stride 2 halves the grid, and the channels grow.'});
+  });
+  const n2 = st.net ? 16 : 14;
+  for (let i = 0; i < n2; i++) add({id: `s2b${i}`, name: i >= 14 ? `New block ${i - 13} of 2 (stage 2)` : `Stage 2, block ${i + 1} of 14`,
+    g: 's2', mac: (i ? 256 : 128) * 256 * 9 / 256, ch: 256, red: 16, params: (i ? 256 : 128) * 256 * 9 + 256, stage: 2, first: !i, isNew: i >= 14,
+    role: i >= 14 ? 'Added block, same shape as its neighbours (256 → 256). It can start as a near pass-through, so pretraining can continue from the P1 epoch-50 encoder.'
+        : i ? 'RepVGG block at 1/16. Stage 2 is the deepest stage and takes about 37% of the whole time.' : 'First block of stage 2: stride 2, 128 → 256 channels.'});
+  add({id: 's3', name: 'Stage 3', g: 'late', mac: 2880, ch: 1280, red: 32, params: 256 * 1280 * 9 + 1280, stage: 3, first: true,
+    role: 'One stride-2 block to 1/32 with 1280 channels: few pixels, very wide.'});
+  add({id: 'cr', name: 'Context: reduce', g: 'late', mac: 160, ch: 128, red: 32, params: 1280 * 128 + 128, ctx: 1,
+    role: '1×1 convolution, 1280 → 128 channels.'});
+  for (let i = 0; i < 3; i++) add({id: `cp${i}`, name: `Context: max pool ${i + 1}`, g: 'late', mac: 8, ch: 128, red: 32, params: 0, ctx: 1, pool: 1,
+    role: 'Chained 5×5 max pools with stride 1 (as in SPPF): each one widens what a pixel can see.'});
+  add({id: 'cg', name: 'Context: global mean', g: 'late', mac: 2, ch: 128, red: 32, params: 0, ctx: 1, pool: 1, glob: 1,
+    role: 'The mean over the whole image, spread back to every pixel.'});
+  add({id: 'cm', name: 'Context: merge', g: 'late', mac: 80, ch: 128, red: 32, params: 640 * 128 + 128, ctx: 1,
+    role: 'The five maps are stacked (640 channels) and merged by a 1×1 convolution back to 128.'});
+  add({id: 'd16', name: 'Decoder at 1/16', g: 'dec', mac: 704, ch: 128, red: 16, params: 256 * 128 + 128 + 128 * 128 * 9 + 128, dec: 1,
+    role: 'Context upsampled ×2, added to the stage-2 features (1×1 lateral, 256 → 128), then a 3×3 fuse.'});
+  add({id: 'd8', name: 'Decoder at 1/8', g: 'dec', mac: 2560, ch: 128, red: 8, params: 128 * 128 + 128 + 128 * 128 * 9 + 128, dec: 1,
+    role: 'Upsampled ×2 again, added to the stage-1 features (1×1 lateral), then a 3×3 fuse.'});
+  add({id: 'cls', name: 'Classes', g: 'dec', mac: 38, ch: 19, red: 8, params: 128 * 19 + 19, dec: 1,
+    role: '1×1 convolution to the 19 Cityscapes classes, still at 1/8.'});
+  add({id: 'out', kind: 'plane', name: 'Labels at 1024×2048', g: 'out', mac: 1, ch: 19, red: 1, dec: 1,
+    role: 'Scores upsampled to the full frame and arg-max picks one class per pixel. With halfout, the arg-max is taken at 512×1024 and the labels are doubled.'});
+  return L;
+}
+
+function times(L) {
+  const p = st.h * 2 * st.h, p0 = 640 * 1280, p1 = 896 * 1792, f = (p - p0) / (p1 - p0), r = st.rt;
+  const gt = {};
+  for (const k in G) gt[k] = G[k][r] + (G[k][2 + r] - G[k][r]) * f;
+  if (st.half) gt.out += HALF[r] + (HALF[2 + r] - HALF[r]) * f;
+  if (st.net) gt.s2 *= (1152 + 15 * 2304) / (1152 + 13 * 2304);
+  const sum = {};
+  L.forEach(o => sum[o.g] = (sum[o.g] || 0) + o.mac);
+  L.forEach(o => o.t = gt[o.g] * o.mac / sum[o.g]);
+  return gt;
+}
+
+// ---------- three.js scene ----------
+const view = $('view');
+const renderer = new THREE.WebGLRenderer({antialias: true});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+view.appendChild(renderer.domElement);
+const labels = new THREE.CSS2DRenderer();
+labels.domElement.style.cssText = 'position:absolute;inset:0;pointer-events:none';
+view.appendChild(labels.domElement);
+const scene = new THREE.Scene();
+const cam = new THREE.PerspectiveCamera(38, 1, 0.1, 500);
+cam.position.set(-6, 14, 40);
+const ctl = new THREE.OrbitControls(cam, renderer.domElement);
+ctl.enableDamping = true;
+ctl.target.set(15, -4, 0);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x8899aa, 0.85));
+const sun = new THREE.DirectionalLight(0xffffff, 0.6);
+sun.position.set(-10, 30, 20);
+scene.add(sun);
+let root = new THREE.Group();
+scene.add(root);
+
+const S = v => 0.36 * Math.sqrt(v);  // square-root scale for the grid size
+
+function street(w, h, seg) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const x = c.getContext('2d');
+  const P = seg ? {sky: '#4682b4', bld: '#464646', veg: '#6b8e23', road: '#804080', side: '#f423e8', car: '#00008e', per: '#dc143c', pole: '#999999', sign: '#dcdc00', truck: '#000046'}
+    : {sky: '#a9c6e0', bld: '#8d8a86', veg: '#5d7a3a', road: '#5b5a5c', side: '#a7a39b', car: '#2f4d7a', per: '#c0684d', pole: '#444', sign: '#e6c229', truck: '#b8b2a6'};
+  const g = x.createLinearGradient(0, 0, 0, h * .5);
+  g.addColorStop(0, seg ? P.sky : '#7fa8d0'); g.addColorStop(1, P.sky);
+  x.fillStyle = g; x.fillRect(0, 0, w, h);
+  const B = [[0, .12, .2], [.16, .22, .14], [.28, .3, .12], [.62, .25, .13], [.74, .1, .26]];
+  B.forEach(([a, t, bw]) => { x.fillStyle = P.bld; x.fillRect(a * w, t * h, bw * w, (.55 - t) * h);
+    if (!seg) { x.fillStyle = '#6f6c69'; for (let i = 0; i < 6; i++) for (let j = 0; j < 3; j++) x.fillRect((a + .02 + j * bw / 3.2) * w, (t + .04 + i * .06) * h, bw * w / 6, .03 * h); } });
+  x.fillStyle = P.veg;
+  [[.44, .36, .07], [.53, .33, .06], [.9, .35, .08]].forEach(([a, b, r]) => { x.beginPath(); x.ellipse(a * w, b * h, r * w, r * h * 1.6, 0, 0, 7); x.fill(); });
+  x.fillStyle = P.side; x.fillRect(0, .55 * h, w, .45 * h);
+  x.fillStyle = P.road; x.beginPath(); x.moveTo(.38 * w, .55 * h); x.lineTo(.6 * w, .55 * h); x.lineTo(1.05 * w, h); x.lineTo(-.05 * w, h); x.fill();
+  if (!seg) { x.strokeStyle = '#ddd'; x.lineWidth = w / 300; x.setLineDash([w / 40, w / 40]); x.beginPath(); x.moveTo(.49 * w, .56 * h); x.lineTo(.5 * w, h); x.stroke(); x.setLineDash([]); }
+  x.fillStyle = P.truck; x.fillRect(.6 * w, .38 * h, .14 * w, .24 * h);
+  x.fillStyle = P.car; x.fillRect(.22 * w, .6 * h, .16 * w, .12 * h); x.fillRect(.25 * w, .54 * h, .1 * w, .07 * h);
+  x.fillStyle = P.pole; x.fillRect(.81 * w, .2 * h, .006 * w, .4 * h);
+  x.fillStyle = P.sign; x.fillRect(.795 * w, .2 * h, .035 * w, .05 * h);
+  x.fillStyle = P.per; x.fillRect(.86 * w, .5 * h, .018 * w, .14 * h); x.beginPath(); x.arc(.869 * w, .485 * h, .012 * w, 0, 7); x.fill();
+  const t = new THREE.CanvasTexture(c);
+  if (seg) t.magFilter = THREE.NearestFilter;
+  return t;
+}
+function grid(rows, col) {
+  const c = document.createElement('canvas'), n = Math.min(rows, 96);
+  c.width = 512; c.height = 256;
+  const x = c.getContext('2d');
+  x.fillStyle = col; x.fillRect(0, 0, 512, 256);
+  x.strokeStyle = 'rgba(255,255,255,.28)'; x.lineWidth = 1;
+  if (rows <= 96) {
+    for (let i = 1; i < n; i++) { const y = i * 256 / n; x.beginPath(); x.moveTo(0, y); x.lineTo(512, y); x.stroke(); }
+    for (let i = 1; i < 2 * n; i++) { const X = i * 512 / (2 * n); x.beginPath(); x.moveTo(X, 0); x.lineTo(X, 256); x.stroke(); }
+  }
+  return new THREE.CanvasTexture(c);
+}
+function label(text, cls, pos) {
+  const d = document.createElement('div');
+  d.className = 'lab' + (cls ? ' ' + cls : '');
+  d.textContent = text;
+  const o = new THREE.CSS2DObject(d);
+  o.position.copy(pos);
+  root.add(o);
+}
+function tube(pts, col, r) {
+  const m = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map(p => new THREE.Vector3(...p))), 48, r || .09, 8),
+    new THREE.MeshStandardMaterial({color: col, roughness: .6, emissive: 0x000000}));
+  root.add(m);
+  return m;
+}
+
+let L = [], meshes = [], flows = [];
+const COL = {enc: 0x0b4f8a, encFirst: 0x07325a, ctx: 0x2a7a8c, pool: 0x8fb6c9, dec: 0x3f8f5e, cls: 0x6b3fa0, new: 0xe8772e};
+
+function build() {
+  root.traverse(o => o.element && o.element.remove());
+  scene.remove(root);
+  root = new THREE.Group(); scene.add(root);
+  L = parts(); meshes = []; flows = [];
+  const H = st.h, W = 2 * H;
+  let x = 0, yD = -(S(H) / 2 + 6);
+  const at = {};
+  L.forEach((o, k) => {
+    const hf = H / o.red, wf = W / o.red, hy = S(hf), dz = 2 * hy;
+    let m;
+    if (o.kind === 'plane') {
+      const tex = street(512, 256, o.id === 'out');
+      if (o.id === 'out' && st.half) { tex.minFilter = THREE.NearestFilter; }
+      const Hh = S(H);
+      m = new THREE.Mesh(new THREE.BoxGeometry(.06, Hh, 2 * Hh), [
+        new THREE.MeshBasicMaterial({map: tex}), new THREE.MeshBasicMaterial({map: tex}),
+        ...Array(4).fill(0).map(() => new THREE.MeshStandardMaterial({color: 0x888888}))]);
+    } else {
+      const th = o.glob ? .25 : .07 * Math.log2(o.ch) + (o.ch >= 1280 ? .5 : 0);
+      const col = o.isNew ? COL.new : o.pool ? COL.pool : o.ctx ? COL.ctx : o.id === 'cls' ? COL.cls : o.dec ? COL.dec : o.first ? COL.encFirst : COL.enc;
+      const css = '#' + col.toString(16).padStart(6, '0');
+      const face = o.glob ? null : grid(hf, css);
+      const mat = () => new THREE.MeshStandardMaterial({color: col, roughness: .55, metalness: .05, emissive: 0x000000});
+      const fm = () => new THREE.MeshStandardMaterial({map: face, roughness: .55, emissive: 0x000000});
+      const geo = o.glob ? new THREE.BoxGeometry(th, .6, .6) : new THREE.BoxGeometry(th, hy, dz);
+      m = new THREE.Mesh(geo, o.glob ? mat() : [fm(), fm(), mat(), mat(), mat(), mat()]);
+      o.th = th;
+    }
+    m.userData.o = o; o.mesh = m; meshes.push(m); root.add(m);
+    o.hy = o.kind === 'plane' ? S(H) : (o.glob ? .6 : hy);
+    at[o.id] = m;
+  });
+  // encoder placement along +x
+  const enc = L.filter(o => !o.dec && !o.ctx);
+  enc.forEach((o, i) => {
+    const prev = enc[i - 1];
+    const gap = !prev ? 0 : (o.first || o.id === 'stem' || prev.kind === 'plane') ? 1.7 : .22;
+    x += gap + (o.th || .06) / 2;
+    o.mesh.position.set(x, 0, 0); o.x = x;
+    x += (o.th || .06) / 2;
+  });
+  // context after stage 3, in a small fan
+  x += 1.8;
+  const ctx = L.filter(o => o.ctx);
+  ctx.forEach((o, i) => { x += (i ? .3 : 0) + o.th / 2; o.mesh.position.set(x, 0, 0); o.x = x; x += o.th / 2; });
+  const xEnd = x;
+  // decoder back along -x, lower
+  const find = id => L.find(o => o.id === id);
+  const last = (s) => L.filter(o => o.stage === s).slice(-1)[0];
+  const d16 = find('d16'), d8 = find('d8'), cls = find('cls'), out = find('out');
+  d16.mesh.position.set(last(2).x, yD, 0); d16.x = last(2).x;
+  d8.mesh.position.set(last(1).x, yD, 0); d8.x = last(1).x;
+  cls.mesh.position.set(d8.x - 3.2, yD, 0); cls.x = d8.x - 3.2;
+  out.mesh.position.set(-3, yD - 1.5, 0); out.x = -3;
+  // flows: each tube lights up when its source is done
+  const cm = find('cm');
+  flows.push({after: 'cm', m: tube([[cm.x + .2, -cm.hy / 2, 0], [cm.x + 1, yD / 2, 0], [cm.x, yD, 0], [d16.x + d16.th / 2 + .2, yD, 0]], 0x9aa3b2)});
+  flows.push({after: last(2).id, m: tube([[last(2).x, -last(2).hy / 2, 0], [last(2).x, yD + d16.hy / 2 + .1, 0]], 0x9aa3b2), skip: 'f16 skip'});
+  flows.push({after: last(1).id, m: tube([[last(1).x, -last(1).hy / 2, 0], [last(1).x, yD + d8.hy / 2 + .1, 0]], 0x9aa3b2), skip: 'f8 skip'});
+  flows.push({after: 'd16', m: tube([[d16.x - d16.th / 2, yD, 0], [d8.x + d8.th / 2, yD, 0]], 0x9aa3b2)});
+  flows.push({after: 'd8', m: tube([[d8.x - d8.th / 2, yD, 0], [cls.x + cls.th / 2, yD, 0]], 0x9aa3b2)});
+  flows.push({after: 'cls', m: tube([[cls.x - cls.th / 2, yD, 0], [-2.9, yD - 1.5, 0]], 0x9aa3b2)});
+  // labels
+  const top = o => new THREE.Vector3(o.x, o.hy / 2 + .9, 0);
+  label('frame ' + H + '×' + W, '', top(L[0]));
+  label('stem', '', new THREE.Vector3(find('stem').x, find('stem').hy / 2 + 2, 0));
+  [0, 1, 2, 3].forEach(s => { const a = L.filter(o => o.stage === s); const mid = a[Math.floor(a.length / 2)];
+    label(`stage ${s} · ${a.length} × ${a[0].ch} ch · 1/${a[0].red}`, '', new THREE.Vector3(mid.x, a[0].hy / 2 + .9 + (s % 2) * 1.1, 0)); });
+  if (st.net) { const nb = L.filter(o => o.isNew); label('+2 new', 'new', new THREE.Vector3(nb[1].x, -nb[1].hy / 2 - .9, 0)); }
+  label('context', '', new THREE.Vector3((ctx[0].x + ctx[ctx.length - 1].x) / 2, -ctx[0].hy / 2 - .9, 0));
+  label('decoder 1/16', '', new THREE.Vector3(d16.x, yD - d16.hy / 2 - .8, 0));
+  label('decoder 1/8', '', new THREE.Vector3(d8.x, yD - d8.hy / 2 - .8, 0));
+  label('19 classes', '', new THREE.Vector3(cls.x, yD - cls.hy / 2 - .8, 0));
+  label(st.half ? 'labels, arg-max at 512×1024' : 'labels 1024×2048', '', new THREE.Vector3(-3, yD - 1.5 - out.hy / 2 - .8, 0));
+  ctl.target.set(xEnd / 2 - 3, yD / 2 - 1.5, 0);
+  const D = 1.35 * xEnd; cam.position.set(xEnd / 2 - .55 * D, .35 * D, .75 * D);
+  refresh();
+}
+
+// ---------- readouts ----------
+const fmt = n => n >= 1e6 ? (n / 1e6).toFixed(2) + ' M' : n >= 1e3 ? (n / 1e3).toFixed(1) + ' k' : String(n);
+let sel = null;
+function refresh() {
+  const gt = times(L);
+  const tot = L.reduce((a, o) => a + o.t, 0);
+  $('clkOf').textContent = 'of ' + tot.toFixed(2);
+  const A = st.h < 800, bar = A ? [11.3, 7.75][st.rt] : [18.1, 11.4][st.rt];
+  const rows = [['input', gt.norm], ['stem, stages 0–1', gt.early], ['stage 2', gt.s2], ['stage 3, context', gt.late], ['decoder, classes', gt.dec], ['output', gt.out]];
+  const mx = Math.max(bar, tot) * 1.05;
+  $('bars').innerHTML = `<div class="bar"><b>total</b><div class="track"><div class="fill ${tot > bar ? 'over' : ''}" style="width:${tot / mx * 100}%"></div><div class="mark" style="left:${bar / mx * 100}%" title="bar"></div></div><b>${tot.toFixed(2)} ms</b></div>` +
+    rows.map(([n, v]) => `<div class="bar"><span>${n}</span><div class="track"><div class="fill" style="width:${v / mx * 100}%"></div></div><span>${v.toFixed(2)} ms</span></div>`).join('') +
+    `<p class="note">Black mark: the point ${A ? 'A' : 'B'} time bar, ${bar} ms in ${st.rt ? 'TensorRT' : 'PyTorch'} (point A for heights under 800, point B above). ${tot > bar ? 'Over the bar.' : 'Under the bar.'}${(st.h !== 640 && st.h !== 896) || st.net ? ' Estimated, not measured.' : ''}</p>`;
+  $('score').innerHTML = st.net ? 'Dev mIoU: <b>not trained yet</b>. X2 at this height: ' + DEV[st.h].toFixed(2)
+    : `X2 dev mIoU at ${st.h}: <b>${DEV[st.h].toFixed(2)}</b> <span class="note">(408 dev frames; win bars 79.4 at A, 80.8 at B)</span>`;
+  showInfo(sel && L.includes(sel) ? sel : L.find(o => o.id === 's2b0'));
+}
+function showInfo(o) {
+  sel = o;
+  const hf = st.h / o.red, wf = 2 * st.h / o.red;
+  const shape = o.kind === 'plane' ? (o.id === 'out' ? (st.half ? '512×1024 → 1024×2048' : '1024×2048') + ' labels' : `3 × ${st.h} × ${2 * st.h}`) : `${o.glob ? '128 × 1 × 1' : `${o.ch} × ${hf} × ${wf}`}`;
+  $('info').innerHTML = `<h2></h2><p class="r"></p><dl>
+    <dt>Output</dt><dd>${shape}</dd>
+    ${o.params != null ? `<dt>Weights</dt><dd>${fmt(o.params)} (after merging branches)</dd>` : ''}
+    <dt>Time</dt><dd>${o.t.toFixed(3)} ms at ${st.h} in ${st.rt ? 'TensorRT' : 'PyTorch'}</dd></dl>`;
+  $('info').querySelector('h2').textContent = o.name;
+  $('info').querySelector('.r').textContent = o.role;
+  meshes.forEach(m => setGlow(m, m.userData.o === o ? 0x7a1a10 : 0));
+}
+function setGlow(m, hex) {
+  (Array.isArray(m.material) ? m.material : [m.material]).forEach(mt => mt.emissive && mt.emissive.setHex(hex));
+}
+
+// ---------- controls ----------
+HEIGHTS.forEach(h => { const b = document.createElement('button'); b.id = 'h' + h; b.textContent = h; b.setAttribute('aria-pressed', h === st.h);
+  b.onclick = () => { st.h = h; document.querySelectorAll('#hRow button').forEach(e => e.setAttribute('aria-pressed', e === b)); stop(); build(); }; $('hRow').appendChild(b); });
+[['n0', 'n1', 'net'], ['rt0', 'rt1', 'rt']].forEach(([a, b, k]) => {
+  [a, b].forEach((id, v) => $(id).onclick = () => { st[k] = v; $(a).setAttribute('aria-pressed', v === 0); $(b).setAttribute('aria-pressed', v === 1); stop(); k === 'net' ? build() : refresh(); });
+});
+$('half').onchange = e => { st.half = e.target.checked; stop(); build(); };
+$('spd').oninput = e => st.spd = +e.target.value;
+
+// ---------- forward pass ----------
+let run = null;
+function stop() { run = null; $('play').textContent = 'Play forward pass'; $('clk').textContent = '0.00'; meshes.forEach(m => setGlow(m, 0)); flows.forEach(f => f.m.material.color.setHex(0x9aa3b2)); }
+$('play').onclick = () => { if (run) return stop(); run = {t0: performance.now(), ms: 0}; $('play').textContent = 'Stop'; };
+const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+function step(now) {
+  if (!run) return;
+  const SCALE = 450;  // one T4 millisecond lasts 450 ms on screen at speed 1
+  run.ms += (now - (run.last || now)) / SCALE * st.spd;
+  run.last = now;
+  if (reduce.matches) run.ms = 1e9;
+  let acc = 0, cur = null;
+  const done = new Set();
+  for (const o of L) { if (run.ms >= acc + o.t) { done.add(o.id); acc += o.t; } else { cur = o; break; } }
+  const tot = L.reduce((a, o) => a + o.t, 0);
+  $('clk').textContent = Math.min(run.ms, tot).toFixed(2);
+  meshes.forEach(m => { const o = m.userData.o; setGlow(m, o === cur ? 0xc1121f : done.has(o.id) ? 0x1a2a3a : 0); });
+  flows.forEach(f => f.m.material.color.setHex(done.has(f.after) ? 0xc1121f : 0x9aa3b2));
+  if (cur) { if (sel !== cur) { sel = cur; showInfo(cur); setGlow(cur.mesh, 0xc1121f); } }
+  else { run = null; $('play').textContent = 'Play again'; }
+}
+
+// ---------- picking ----------
+const ray = new THREE.Raycaster(), ptr = new THREE.Vector2();
+let down = null;
+renderer.domElement.addEventListener('pointerdown', e => down = [e.clientX, e.clientY]);
+renderer.domElement.addEventListener('pointerup', e => {
+  if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return;
+  const r = renderer.domElement.getBoundingClientRect();
+  ptr.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
+  ray.setFromCamera(ptr, cam);
+  const hit = ray.intersectObjects(meshes)[0];
+  if (hit) showInfo(hit.object.userData.o);
+});
+
+// ---------- theme and size ----------
+function theme() { const c = getComputedStyle(document.body).backgroundColor; renderer.setClearColor(new THREE.Color(c)); }
+new MutationObserver(theme).observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme']});
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', theme);
+const sizer = new ResizeObserver(() => { const w = view.clientWidth, h = view.clientHeight; renderer.setSize(w, h); labels.setSize(w, h); cam.aspect = w / h; cam.updateProjectionMatrix(); });
+sizer.observe(view);
+theme();
+build();
+(function loop(now) { step(now); ctl.update(); renderer.render(scene, cam); labels.render(scene, cam); requestAnimationFrame(loop); })(performance.now());
+}
+</script>
+</body>
+</html>

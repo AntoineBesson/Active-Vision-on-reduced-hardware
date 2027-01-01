@@ -42,7 +42,7 @@ def upsample_logits(
     """
     height, width = int(size[0]), int(size[1])
     in_h, in_w = (height, width) if input_size is None else (int(input_size[0]), int(input_size[1]))
-    gh, gw = logits.shape[-2:]
+    gh, gw = (int(v) for v in logits.shape[-2:])  # plain ints: under ONNX tracing they are tensors
     s = int(output_stride)
     if gh * s < in_h or gw * s < in_w:
         raise ValueError(f"logits {(gh, gw)} at stride {s} cannot cover input {(in_h, in_w)}")

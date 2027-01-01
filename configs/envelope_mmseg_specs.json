@@ -1,0 +1,512 @@
+{
+ "_comment": "mmseg EncoderDecoder specs of the envelope baselines (backbone, head, normalisation only), read from each checkpoint's config on 2026-12-21; SCTNet from its repo configs. Used to time the models with random weights (scripts/envelope_latency.py).",
+ "ddrnet23_slim": {
+  "type": "EncoderDecoder",
+  "backbone": {
+   "type": "DDRNet",
+   "in_channels": 3,
+   "channels": 32,
+   "ppm_channels": 128,
+   "norm_cfg": {
+    "type": "SyncBN",
+    "requires_grad": true
+   },
+   "align_corners": false
+  },
+  "decode_head": {
+   "type": "DDRHead",
+   "in_channels": 128,
+   "channels": 64,
+   "dropout_ratio": 0.0,
+   "num_classes": 19,
+   "align_corners": false,
+   "norm_cfg": {
+    "type": "SyncBN",
+    "requires_grad": true
+   }
+  },
+  "data_preprocessor": {
+   "mean": [
+    123.675,
+    116.28,
+    103.53
+   ],
+   "std": [
+    58.395,
+    57.12,
+    57.375
+   ],
+   "bgr_to_rgb": true
+  }
+ },
+ "ddrnet23": {
+  "type": "EncoderDecoder",
+  "backbone": {
+   "type": "DDRNet",
+   "in_channels": 3,
+   "channels": 64,
+   "ppm_channels": 128,
+   "norm_cfg": {
+    "type": "SyncBN",
+    "requires_grad": true
+   },
+   "align_corners": false
+  },
+  "decode_head": {
+   "type": "DDRHead",
+   "in_channels": 256,
+   "channels": 128,
+   "dropout_ratio": 0.0,
+   "num_classes": 19,
+   "align_corners": false,
+   "norm_cfg": {
+    "type": "SyncBN",
+    "requires_grad": true
+   }
+  },
+  "data_preprocessor": {
+   "mean": [
+    123.675,
+    116.28,
+    103.53
+   ],
+   "std": [
+    58.395,
+    57.12,
+    57.375
+   ],
+   "bgr_to_rgb": true
+  }
+ },
+ "pidnet_m": {
+  "type": "EncoderDecoder",
+  "backbone": {
+   "type": "PIDNet",
+   "in_channels": 3,
+   "channels": 64,
+   "ppm_channels": 96,
+   "num_stem_blocks": 2,
+   "num_branch_blocks": 3,
+   "align_corners": false,
+   "norm_cfg": {
+    "type": "SyncBN",
+    "requires_grad": true
+   },
+   "act_cfg": {
+    "type": "ReLU",
+    "inplace": true
+   }
+  },
+  "decode_head": {
+   "type": "PIDHead",
+   "in_channels": 256,
+   "channels": 128,
+   "num_classes": 19,
+   "norm_cfg": {
+    "type": "SyncBN",
+    "requires_grad": true
+   },
+   "act_cfg": {
+    "type": "ReLU",
+    "inplace": true
+   },
+   "align_corners": true
+  },
+  "data_preprocessor": {
+   "mean": [
+    123.675,
+    116.28,
+    103.53
+   ],
+   "std": [
+    58.395,
+    57.12,
+    57.375
+   ],
+   "bgr_to_rgb": true
+  }
+ },
+ "pidnet_l": {
+  "type": "EncoderDecoder",
+  "backbone": {
+   "type": "PIDNet",
+   "in_channels": 3,
+   "channels": 64,
+   "ppm_channels": 112,
+   "num_stem_blocks": 3,
+   "num_branch_blocks": 4,
+   "align_corners": false,
+   "norm_cfg": {
+    "type": "SyncBN",
+    "requires_grad": true
+   },
+   "act_cfg": {
+    "type": "ReLU",
+    "inplace": true
+   }
+  },
+  "decode_head": {
+   "type": "PIDHead",
+   "in_channels": 256,
+   "channels": 256,
+   "num_classes": 19,
+   "norm_cfg": {
+    "type": "SyncBN",
+    "requires_grad": true
+   },
+   "act_cfg": {
+    "type": "ReLU",
+    "inplace": true
+   },
+   "align_corners": true
+  },
+  "data_preprocessor": {
+   "mean": [
+    123.675,
+    116.28,
+    103.53
+   ],
+   "std": [
+    58.395,
+    57.12,
+    57.375
+   ],
+   "bgr_to_rgb": true
+  }
+ },
+ "rdrnet_s_simple": {
+  "type": "EncoderDecoder",
+  "backbone": {
+   "type": "RDRNet",
+   "in_channels": 3,
+   "channels": 32,
+   "ppm_channels": 128,
+   "num_blocks_per_stage": [
+    4,
+    3,
+    [
+     5,
+     4
+    ],
+    [
+     5,
+     4
+    ],
+    [
+     1,
+     1
+    ]
+   ],
+   "norm_cfg": {
+    "type": "BN",
+    "requires_grad": true,
+    "momentum": 0.03,
+    "eps": 0.001
+   },
+   "align_corners": false
+  },
+  "decode_head": {
+   "type": "DDRHead",
+   "in_channels": 128,
+   "channels": 64,
+   "dropout_ratio": 0.0,
+   "num_classes": 19,
+   "align_corners": false,
+   "norm_cfg": {
+    "type": "BN",
+    "requires_grad": true
+   }
+  },
+  "data_preprocessor": {
+   "mean": [
+    123.675,
+    116.28,
+    103.53
+   ],
+   "std": [
+    58.395,
+    57.12,
+    57.375
+   ],
+   "bgr_to_rgb": true
+  }
+ },
+ "gcnet_s": {
+  "type": "EncoderDecoder",
+  "backbone": {
+   "act_cfg": {
+    "inplace": true,
+    "type": "ReLU"
+   },
+   "align_corners": false,
+   "channels": 32,
+   "deploy": false,
+   "in_channels": 3,
+   "norm_cfg": {
+    "requires_grad": true,
+    "type": "BN"
+   },
+   "num_blocks_per_stage": [
+    4,
+    4,
+    [
+     5,
+     4
+    ],
+    [
+     5,
+     4
+    ],
+    [
+     2,
+     2
+    ]
+   ],
+   "ppm_channels": 128,
+   "type": "GCNet"
+  },
+  "decode_head": {
+   "act_cfg": {
+    "inplace": true,
+    "type": "ReLU"
+   },
+   "align_corners": false,
+   "channels": 64,
+   "dropout_ratio": 0.0,
+   "in_channels": 128,
+   "norm_cfg": {
+    "requires_grad": true,
+    "type": "BN"
+   },
+   "num_classes": 19,
+   "type": "GCNetHead"
+  },
+  "data_preprocessor": {
+   "bgr_to_rgb": true,
+   "mean": [
+    123.675,
+    116.28,
+    103.53
+   ],
+   "std": [
+    58.395,
+    57.12,
+    57.375
+   ]
+  }
+ },
+ "gcnet_m": {
+  "type": "EncoderDecoder",
+  "backbone": {
+   "act_cfg": {
+    "inplace": true,
+    "type": "ReLU"
+   },
+   "align_corners": false,
+   "channels": 64,
+   "deploy": false,
+   "in_channels": 3,
+   "norm_cfg": {
+    "requires_grad": true,
+    "type": "BN"
+   },
+   "num_blocks_per_stage": [
+    4,
+    4,
+    [
+     5,
+     4
+    ],
+    [
+     5,
+     4
+    ],
+    [
+     2,
+     2
+    ]
+   ],
+   "ppm_channels": 128,
+   "type": "GCNet"
+  },
+  "decode_head": {
+   "act_cfg": {
+    "inplace": true,
+    "type": "ReLU"
+   },
+   "align_corners": false,
+   "channels": 128,
+   "dropout_ratio": 0.0,
+   "in_channels": 256,
+   "norm_cfg": {
+    "requires_grad": true,
+    "type": "BN"
+   },
+   "num_classes": 19,
+   "type": "GCNetHead"
+  },
+  "data_preprocessor": {
+   "bgr_to_rgb": true,
+   "mean": [
+    123.675,
+    116.28,
+    103.53
+   ],
+   "std": [
+    58.395,
+    57.12,
+    57.375
+   ]
+  }
+ },
+ "sctnet_s_seg50": {
+  "type": "EncoderDecoder",
+  "backbone": {
+   "type": "SCTNet",
+   "base_channels": 32,
+   "spp_channels": 64
+  },
+  "decode_head": {
+   "type": "SCTHead",
+   "in_channels": 128,
+   "channels": 128,
+   "dropout_ratio": 0.0,
+   "in_index": 0,
+   "num_classes": 19,
+   "align_corners": false
+  },
+  "data_preprocessor": {
+   "mean": [
+    123.675,
+    116.28,
+    103.53
+   ],
+   "std": [
+    58.395,
+    57.12,
+    57.375
+   ],
+   "bgr_to_rgb": true
+  }
+ },
+ "sctnet_s_seg75": {
+  "type": "EncoderDecoder",
+  "backbone": {
+   "type": "SCTNet",
+   "base_channels": 32,
+   "spp_channels": 64
+  },
+  "decode_head": {
+   "type": "SCTHead",
+   "in_channels": 128,
+   "channels": 128,
+   "dropout_ratio": 0.0,
+   "in_index": 0,
+   "num_classes": 19,
+   "align_corners": false
+  },
+  "data_preprocessor": {
+   "mean": [
+    123.675,
+    116.28,
+    103.53
+   ],
+   "std": [
+    58.395,
+    57.12,
+    57.375
+   ],
+   "bgr_to_rgb": true
+  }
+ },
+ "sctnet_b_seg50": {
+  "type": "EncoderDecoder",
+  "backbone": {
+   "type": "SCTNet",
+   "base_channels": 64,
+   "spp_channels": 128
+  },
+  "decode_head": {
+   "type": "SCTHead",
+   "in_channels": 256,
+   "channels": 256,
+   "dropout_ratio": 0.0,
+   "in_index": 0,
+   "num_classes": 19,
+   "align_corners": false
+  },
+  "data_preprocessor": {
+   "mean": [
+    123.675,
+    116.28,
+    103.53
+   ],
+   "std": [
+    58.395,
+    57.12,
+    57.375
+   ],
+   "bgr_to_rgb": true
+  }
+ },
+ "sctnet_b_seg75": {
+  "type": "EncoderDecoder",
+  "backbone": {
+   "type": "SCTNet",
+   "base_channels": 64,
+   "spp_channels": 128
+  },
+  "decode_head": {
+   "type": "SCTHead",
+   "in_channels": 256,
+   "channels": 256,
+   "dropout_ratio": 0.0,
+   "in_index": 0,
+   "num_classes": 19,
+   "align_corners": false
+  },
+  "data_preprocessor": {
+   "mean": [
+    123.675,
+    116.28,
+    103.53
+   ],
+   "std": [
+    58.395,
+    57.12,
+    57.375
+   ],
+   "bgr_to_rgb": true
+  }
+ },
+ "sctnet_b_seg100": {
+  "type": "EncoderDecoder",
+  "backbone": {
+   "type": "SCTNet",
+   "base_channels": 64,
+   "spp_channels": 128
+  },
+  "decode_head": {
+   "type": "SCTHead",
+   "in_channels": 256,
+   "channels": 256,
+   "dropout_ratio": 0.0,
+   "in_index": 0,
+   "num_classes": 19,
+   "align_corners": false
+  },
+  "data_preprocessor": {
+   "mean": [
+    123.675,
+    116.28,
+    103.53
+   ],
+   "std": [
+    58.395,
+    57.12,
+    57.375
+   ],
+   "bgr_to_rgb": true
+  }
+ }
+}
